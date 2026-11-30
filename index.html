@@ -457,7 +457,7 @@ tr:last-child td{border-bottom:none;}
 
         <div id="recibos-preparacion-container" style="display:none;">
           <div class="card" style="padding:16px;">
-            <div class="page-sub" style="margin:0 0 10px;">Armá y ajustá las plantillas de liquidación por empleado antes de generar el recibo. No modifica ni crea recibos todavía — es la etapa previa.</div>
+            <div class="page-sub" style="margin:0 0 10px;">Armá y ajustá las plantillas de liquidación por empleado. Cuando estén listas, generá los recibos de a uno desde la plantilla o todos juntos con "Generar borradores": quedan en borrador hasta que los aprobás.</div>
             <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
               <div class="field" style="margin-bottom:0;">
                 <label>Período a preparar</label>
@@ -4515,13 +4515,29 @@ async function cargarRecibosPreparacion(){
     tiposPorEmpleado[f.empleado_id].add(f.tipo);
   });
 
-  let html=`<div class="card"><table><thead><tr><th>Empleado</th><th>CUIL</th><th>Plantillas cargadas</th><th></th></tr></thead><tbody>`;
+  const{data:recibosMes}=await sb.from('recibos').select('empleado_id,tipo,estado').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(periodo));
+  const estadoRecibo={};
+  recibosMes?.forEach(r=>{estadoRecibo[`${r.empleado_id}|${String(r.tipo).toLowerCase()}`]=r.estado;});
+  const conPlantilla=empleados.filter(e=>tiposPorEmpleado[e.id]?.size).length;
+
+  let html=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 8px;">
+      <div style="font-size:13px;color:var(--text2);">${conPlantilla} de ${empleados.length} empleado(s) con plantilla para este período.</div>
+      ${conPlantilla?`<button class="btn-sm btn-gold" id="btn-generar-borradores" onclick="generarBorradoresLote()">🧾 Generar borradores de los seleccionados</button>`:''}
+    </div>
+    <div class="card"><table><thead><tr>
+      <th style="width:30px;">${conPlantilla?`<input type="checkbox" checked onchange="document.querySelectorAll('.chk-prep').forEach(c=>c.checked=this.checked)" title="Seleccionar todos">`:''}</th>
+      <th>Empleado</th><th>CUIL</th><th>Plantillas cargadas</th><th></th></tr></thead><tbody>`;
   empleados.forEach(e=>{
     const tipos=[...(tiposPorEmpleado[e.id]||[])];
     const badges=tipos.length
-      ?tipos.map(t=>`<span class="badge badge-publicado" style="margin-right:4px;">${t}</span>`).join('')
+      ?tipos.map(t=>{
+        const est=estadoRecibo[`${e.id}|${String(t).toLowerCase()}`];
+        const etiqueta=est==='publicado'?' · publicado ✅':est==='borrador'?' · borrador 📝':est?` · ${est}`:'';
+        return `<span class="badge badge-publicado" style="margin-right:4px;">${t}${etiqueta}</span>`;
+      }).join('')
       :'<span style="color:var(--text3);font-size:12px;">Sin plantilla todavía</span>';
     html+=`<tr>
+      <td>${tipos.length?`<input type="checkbox" class="chk-prep" value="${e.id}" data-nombre="${(e.nombre||'').replace(/"/g,'&quot;')}" checked>`:''}</td>
       <td><strong>${e.nombre}</strong></td>
       <td>${fc(e.cuil)}</td>
       <td>${badges}</td>
@@ -4530,6 +4546,98 @@ async function cargarRecibosPreparacion(){
   });
   html+='</tbody></table></div>';
   cont.innerHTML=html;
+}
+
+// ─── GENERACIÓN EN LOTE: un borrador por plantilla de los empleados tildados ───
+// Usa la plantilla guardada de cada empleado (no recalcula desde el convenio).
+// No toca recibos publicados ni revocados; los borradores existentes se reemplazan.
+async function generarBorradoresLote(){
+  const periodo=normPeriodo(document.getElementById('preparacion-periodo').value);
+  const elegidos=[...document.querySelectorAll('.chk-prep:checked')].map(c=>({id:c.value,nombre:c.dataset.nombre}));
+  if(!elegidos.length){alert('Tildá al menos un empleado.');return;}
+
+  const{data:filasTodas}=await sb.from('conceptos_empleado').select('*').eq('empresa_id',empresaActivaId)
+    .in('periodo',periodoVariantes(periodo)).in('empleado_id',elegidos.map(e=>e.id));
+  const{data:recibosMes}=await sb.from('recibos').select('id,empleado_id,periodo,tipo,estado').eq('empresa_id',empresaActivaId)
+    .in('periodo',periodoVariantes(periodo)).in('empleado_id',elegidos.map(e=>e.id));
+  const trabajos=[];
+  elegidos.forEach(e=>{
+    const porTipo={};
+    (filasTodas||[]).filter(f=>f.empleado_id===e.id).forEach(f=>{(porTipo[f.tipo]=porTipo[f.tipo]||[]).push(f);});
+    Object.entries(porTipo).forEach(([tipo,filas])=>{
+      const existente=(recibosMes||[]).find(r=>r.empleado_id===e.id&&String(r.tipo).toLowerCase()===tipo.toLowerCase());
+      trabajos.push({empleado:e,tipo,filas,existente});
+    });
+  });
+  const publicados=trabajos.filter(t=>t.existente&&['publicado','revocado'].includes(t.existente.estado));
+  const aReemplazar=trabajos.filter(t=>t.existente?.estado==='borrador'||t.existente?.estado==='rechazado');
+  const aHacer=trabajos.filter(t=>!publicados.includes(t));
+  if(!aHacer.length){alert('Todos los seleccionados ya tienen el recibo publicado. No hay nada para generar.');return;}
+
+  const hoy=new Date();
+  const fechaDefault=`${String(hoy.getDate()).padStart(2,'0')}/${String(hoy.getMonth()+1).padStart(2,'0')}/${hoy.getFullYear()}`;
+  const fechaPago=prompt(
+    `Se van a generar ${aHacer.length} recibo(s) en borrador para ${_etiquetaMes(periodo+'-01')}.`
+    +(aReemplazar.length?`\n${aReemplazar.length} borrador(es) existente(s) se reemplazan.`:'')
+    +(publicados.length?`\n${publicados.length} ya publicado(s) o revocado(s) no se tocan.`:'')
+    +`\n\nFecha de pago (dd/mm/aaaa):`,fechaDefault);
+  if(fechaPago===null)return;
+  if(fechaPago&&!/^\d{2}\/\d{2}\/\d{4}$/.test(fechaPago.trim())){alert('Fecha inválida. Usá dd/mm/aaaa.');return;}
+
+  const btn=document.getElementById('btn-generar-borradores');
+  if(btn){btn.disabled=true;btn.textContent='Generando...';}
+  // El motor usa variables de la plantilla abierta: las guardamos y restauramos
+  const prev={id:_plantillaEmpleadoId,nombre:_plantillaEmpleadoNombre,map:_plantillaMapPropio,
+    basico:_plantillaSueldoBasico,os:_plantillaBaseObraSocial,bc:_plantillaBasicoCompleto};
+  const ok=[],errores=[];
+  try{
+    const{data:conceptosPropios}=await sb.from('conceptos_empresa').select('codigo,nombre,tipo,calculo,porcentaje,base_codigo').eq('empresa_id',empresaActivaId);
+    _plantillaMapPropio={};conceptosPropios?.forEach(c=>_plantillaMapPropio[c.codigo]=c);
+    const{data:ej}=await sb.from('recibos').select('periodo').eq('empresa_id',empresaActivaId).limit(1).maybeSingle();
+
+    for(const t of aHacer){
+      const nom=t.empleado.nombre;
+      try{
+        const filas=ordenarFilasPorTipo(t.filas.map(f=>({codigo:String(f.codigo),calculo:f.calculo||'fijo',valor:Number(f.valor)||0,base_codigo:f.base_codigo||null})));
+        const{data:emp}=await sb.from('empleados').select('nombre,cuil,fecha_ingreso').eq('id',t.empleado.id).maybeSingle();
+        const{data:leg}=await sb.from('legajo_empleado').select('numero_legajo,categoria,cod_modalidad,fecha_baja,sueldo_basico,base_obra_social').eq('empleado_id',t.empleado.id).maybeSingle();
+        _plantillaEmpleadoId=t.empleado.id;_plantillaEmpleadoNombre=nom;
+        _plantillaSueldoBasico=leg?.sueldo_basico??null;_plantillaBaseObraSocial=leg?.base_obra_social??null;_plantillaBasicoCompleto=null;
+
+        const pctMal=filas.filter(f=>f.calculo==='pct'&&f.valor>100).map(f=>f.codigo);
+        if(pctMal.length)throw new Error(`códigos ${pctMal.join(', ')} en % mayor a 100`);
+        const desconocidos=filas.filter(f=>clasificacionConcepto(f.codigo)==='desconocido').map(f=>f.codigo);
+        if(desconocidos.length)throw new Error(`códigos sin clasificar: ${desconocidos.join(', ')}`);
+        const{resueltos,sinResolver}=resolverConceptosPlantilla(filas);
+        if(sinResolver.length)throw new Error(`no se pudieron calcular: ${sinResolver.join(', ')}`);
+        const tot=totalesPlantilla(filas,resueltos);
+        if(tot.neto<=0)throw new Error(`el neto da ${mon(tot.neto)}`);
+
+        const periodoRecibo=t.existente?.periodo||periodoComo(periodo,ej?.periodo);
+        const datos=_datosJsonPlantilla({periodoRecibo,tipo:t.tipo,fechaPago:fechaPago.trim(),emp,leg,tot,filas,resueltos});
+        const{error}=await sb.from('recibos').upsert({
+          empresa_id:empresaActivaId,empleado_id:t.empleado.id,periodo:periodoRecibo,tipo:t.tipo,
+          fecha_pago:fechaPago.trim()?fechaPago.trim().split('/').reverse().join('-'):null,
+          total_haberes:tot.remNeto,total_no_rem:tot.norem,total_descuentos:tot.ded,
+          neto:tot.neto,neto_redondeado:tot.neto,datos_json:datos,estado:'borrador',
+        },{onConflict:'empresa_id,empleado_id,periodo,tipo'});
+        if(error)throw error;
+        ok.push(`${nom} (${t.tipo}): ${mon(tot.neto)}`);
+      }catch(err){
+        errores.push(`${nom} (${t.tipo}): ${err.message}`);
+      }
+    }
+  }finally{
+    _plantillaEmpleadoId=prev.id;_plantillaEmpleadoNombre=prev.nombre;_plantillaMapPropio=prev.map;
+    _plantillaSueldoBasico=prev.basico;_plantillaBaseObraSocial=prev.os;_plantillaBasicoCompleto=prev.bc;
+    if(btn){btn.disabled=false;btn.textContent='🧾 Generar borradores de los seleccionados';}
+  }
+  alert(`✅ ${ok.length} recibo(s) generado(s) en borrador.`
+    +(errores.length?`\n\n⚠️ ${errores.length} con problemas (no se generaron):\n${errores.join('\n')}`:'')
+    +(publicados.length?`\n\n${publicados.length} ya publicado(s) o revocado(s), sin cambios.`:'')
+    +(ok.length?'\n\nRevisalos y aprobalos desde Recibos.':''));
+  cargarRecibosPreparacion();
+  cargarRecibosContador().catch(()=>{});
 }
 
 // ─── PERÍODOS: formato canónico AAAA-MM ───
