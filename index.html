@@ -728,6 +728,29 @@ tr:last-child td{border-bottom:none;}
 </div>
 
 <!-- MODAL PLANTILLA DE LIQUIDACIÓN POR EMPLEADO -->
+<div class="modal-overlay" id="modal-importar-escalas" style="align-items:flex-start;padding:20px;overflow-y:auto;">
+  <div class="modal" style="max-width:1000px;width:100%;margin:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div class="modal-title" id="importar-escalas-title">Importar escalas</div>
+      <button class="btn-sm btn-outline" onclick="cerrarModal('modal-importar-escalas')">✕ Cerrar</button>
+    </div>
+    <div id="importar-escalas-paso1">
+      <div style="font-size:13px;color:var(--text2);margin-bottom:8px;">Pegá el bloque que te armó Claude a partir del acuerdo salarial. Antes de cargar nada vas a ver una revisión con las diferencias.</div>
+      <textarea id="importar-escalas-texto" rows="12" placeholder='{"meses":[{"periodo":"2026-11","categorias":[{"nombre":"Coordinador C","basico":626608,"presentismo":109129,"asig_nr":142680,"plus_coordinador":53109}],"parametros":{"ais_completa":62094}}]}' style="width:100%;padding:10px;border:1.5px solid var(--border);border-radius:var(--radius);font-family:monospace;font-size:12px;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button class="btn-sm btn-gold" style="flex:1;" onclick="revisarImportEscalas()">Revisar</button>
+      </div>
+    </div>
+    <div id="importar-escalas-paso2" style="display:none;">
+      <div id="importar-escalas-revision"></div>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn-sm btn-outline" style="flex:1;" onclick="volverImportEscalas()">← Volver</button>
+        <button class="btn-sm btn-gold" style="flex:2;" id="btn-aplicar-escalas" onclick="aplicarImportEscalas()">✅ Aplicar escalas</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-plantilla-empleado" style="align-items:flex-start;padding:20px;overflow-y:auto;">
   <div class="modal" style="max-width:800px;width:100%;margin:auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -3544,11 +3567,16 @@ async function cargarEscalasMes(){
   cont.innerHTML=`<div class="card" style="padding:14px;margin-top:12px;">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px;">
       <div style="font-weight:600;color:var(--navy2);">Escalas por mes</div>
-      <input type="month" value="${_escalasMes}" onchange="cambiarMesEscalas(this.value)" style="padding:6px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+      <div style="display:flex;gap:6px;">
+        <select id="escalas-periodo-mes" onchange="syncPeriodo('escalas-periodo');cambiarMesEscalas(document.getElementById('escalas-periodo').value)" style="padding:6px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;"></select>
+        <select id="escalas-periodo-anio" onchange="syncPeriodo('escalas-periodo');cambiarMesEscalas(document.getElementById('escalas-periodo').value)" style="padding:6px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;"></select>
+        <input type="hidden" id="escalas-periodo">
+      </div>
     </div>
     <div style="font-size:11px;color:var(--text3);margin-bottom:10px;">Rige la última escala cargada con fecha igual o anterior al mes elegido. Al editar un valor se crea o actualiza la escala de <strong>${_etiquetaMes(iso)}</strong> y los meses anteriores no cambian. Nada de esto modifica legajos ni recibos.</div>
     ${_escalasCats.length?`<div style="overflow-x:auto;"><table><thead><tr><th>Categoría</th><th>Básico</th><th>Presentismo</th><th>Asig. no rem.</th><th>Plus coordinador</th><th>Base OS jornada completa</th><th>Vigente</th></tr></thead><tbody>${filas}</tbody></table></div>`:'<div style="font-size:13px;color:var(--text3);">Este convenio todavía no tiene categorías.</div>'}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+      <button class="btn-sm btn-gold" onclick="abrirImportarEscalas()">📥 Importar escalas</button>
       ${hayHeredadas?`<button class="btn-sm btn-outline" onclick="copiarEscalasAlMes()">Crear ${_etiquetaMes(iso)} copiando los valores vigentes</button>`:''}
       <button class="btn-sm btn-outline" onclick="aplicarEscalasComoVigentes()" title="Copia el básico y la base OS de este mes a los valores que hoy usan los legajos (tabla de arriba)">Usar este mes como valores vigentes de los legajos</button>
     </div>
@@ -3562,6 +3590,7 @@ async function cargarEscalasMes(){
     </div>
     <div style="font-size:12px;color:var(--text3);margin-top:12px;"><strong>Antigüedad:</strong> ${txtAntig||'sin tasas cargadas'}.</div>
   </div>`;
+  setPeriodo('escalas-periodo',_escalasMes);
 }
 
 function cambiarMesEscalas(valor){
@@ -3594,6 +3623,150 @@ async function guardarParametro(clave,valorStr){
   if(error){alert('No se pudo guardar el parámetro: '+error.message);await cargarEscalasMes();return;}
   showToast('✅ Parámetro guardado.');
   await cargarEscalasMes();
+}
+
+// ─── IMPORTAR ESCALAS (bloque JSON armado desde el acuerdo salarial) ───
+// Formato: {"meses":[{"periodo":"AAAA-MM","categorias":[{"nombre","basico","presentismo",
+// "asig_nr","plus_coordinador","base_os_completa"}],"parametros":{"ais_completa",
+// "ais_reducida","viatico_completa","viatico_reducida"}}]}. Lo que no viene, no se toca.
+const CAMPOS_ESCALA=[['basico','Básico'],['presentismo','Presentismo'],['asig_nr','Asig. no rem.'],['plus_coordinador','Plus coord.'],['base_os_completa','Base OS JC']];
+const CLAVES_PARAMETRO=[['ais_completa','Adicional integración social · completa'],['ais_reducida','Adicional integración social · reducida'],['viatico_completa','Viático diario · completa'],['viatico_reducida','Viático diario · reducida']];
+let _importEscalas=null;
+
+function abrirImportarEscalas(){
+  if(!_convenioSeleccionadoPanelId){alert('Elegí primero un convenio.');return;}
+  document.getElementById('importar-escalas-title').textContent=`Importar escalas — ${_convenioSeleccionadoPanelNombre||''}`;
+  volverImportEscalas();
+  abrirModal('modal-importar-escalas');
+}
+function volverImportEscalas(){
+  document.getElementById('importar-escalas-paso1').style.display='block';
+  document.getElementById('importar-escalas-paso2').style.display='none';
+}
+
+function _numImport(v){
+  if(v==null||v==='')return null;
+  if(typeof v==='number')return isFinite(v)?v:null;
+  const n=parsearNumeroAR(String(v));
+  return n!=null?n:(isFinite(Number(v))?Number(v):null);
+}
+
+async function revisarImportEscalas(){
+  let txt=document.getElementById('importar-escalas-texto').value.trim();
+  txt=txt.replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+  let data;
+  try{data=JSON.parse(txt);}catch(e){alert('El texto no tiene el formato esperado. Copialo completo, tal cual te lo pasé.\n\n'+e.message);return;}
+  const meses=(Array.isArray(data)?data:data?.meses)||[];
+  if(!meses.length){alert('No encontré meses en el bloque.');return;}
+
+  const{data:cats}=await sb.from('categorias_convenio').select('id,nombre').eq('convenio_id',_convenioSeleccionadoPanelId);
+  const catsOrd=(cats||[]).sort(_ordenCategorias);
+  const n=x=>normalizarTexto(String(x||'')).replace(/\s+/g,' ').trim();
+  const buscarCat=nombre=>{
+    const t=n(nombre);
+    let hit=catsOrd.filter(c=>n(c.nombre)===t);
+    if(hit.length===1)return hit[0].id;
+    const sinEsp=x=>n(x).replace(/[^a-z0-9\/]/g,'');
+    hit=catsOrd.filter(c=>sinEsp(c.nombre)===sinEsp(nombre));
+    return hit.length===1?hit[0].id:'';
+  };
+
+  _importEscalas={meses:[],cats:catsOrd};
+  for(const m of meses){
+    const periodo=normPeriodo(m.periodo||m.mes||'');
+    if(!/^\d{4}-\d{2}$/.test(periodo)){alert(`Período inválido: "${m.periodo}". Tiene que ser AAAA-MM.`);return;}
+    const iso=periodo+'-01';
+    const{data:escs}=await sb.from('categoria_escalas').select('categoria_id,periodo,basico,presentismo,asig_nr,base_os_completa,plus_coordinador')
+      .in('categoria_id',catsOrd.map(c=>c.id)).lte('periodo',iso).order('periodo',{ascending:false});
+    const vigente={};(escs||[]).forEach(e=>{if(!vigente[e.categoria_id])vigente[e.categoria_id]=e;});
+    const{data:pars}=await sb.from('parametros_convenio').select('clave,periodo,valor').eq('convenio_id',_convenioSeleccionadoPanelId).lte('periodo',iso).order('periodo',{ascending:false});
+    const parVig={};(pars||[]).forEach(q=>{if(parVig[q.clave]==null)parVig[q.clave]=Number(q.valor);});
+    const categorias=(m.categorias||[]).map(c=>{
+      const valores={};
+      CAMPOS_ESCALA.forEach(([k])=>{const v=_numImport(c[k]);if(v!=null)valores[k]=v;});
+      return{nombre:c.nombre||c.categoria||'',catId:buscarCat(c.nombre||c.categoria),valores};
+    });
+    const parametros={};
+    CLAVES_PARAMETRO.forEach(([k])=>{const v=_numImport(m.parametros?.[k]);if(v!=null)parametros[k]=v;});
+    _importEscalas.meses.push({periodo,iso,categorias,parametros,vigente,parVig});
+  }
+  renderRevisionImportEscalas();
+  document.getElementById('importar-escalas-paso1').style.display='none';
+  document.getElementById('importar-escalas-paso2').style.display='block';
+}
+
+function renderRevisionImportEscalas(){
+  const cont=document.getElementById('importar-escalas-revision');
+  const fmt=v=>v==null?'—':formatearNumeroAR(v);
+  const celda=(actual,nuevo)=>{
+    if(nuevo==null)return `<td style="color:var(--text3);font-size:12px;">${fmt(actual)}</td>`;
+    const igual=actual!=null&&Math.abs(Number(actual)-nuevo)<0.005;
+    return igual
+      ?`<td style="font-size:12px;">${fmt(nuevo)} <span style="color:var(--text3);">=</span></td>`
+      :`<td style="font-size:12px;background:#FFF8E1;"><span style="color:var(--text3);text-decoration:line-through;">${fmt(actual)}</span><br><strong>${fmt(nuevo)}</strong></td>`;
+  };
+  let html=`<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">En amarillo, lo que cambia (tachado el valor vigente hoy para ese mes). "=" es igual a lo cargado. Lo que no viene en el acuerdo queda como está.</div>`;
+  _importEscalas.meses.forEach((m,mi)=>{
+    const sinAsociar=m.categorias.filter(c=>!c.catId).length;
+    html+=`<div class="card" style="padding:12px;margin-bottom:12px;">
+      <div style="font-weight:600;color:var(--navy2);margin-bottom:8px;">${_etiquetaMes(m.iso)}${sinAsociar?` <span style="color:var(--danger);font-size:12px;font-weight:400;">· ${sinAsociar} categoría(s) sin asociar: no se cargan</span>`:''}</div>
+      <div style="overflow-x:auto;"><table><thead><tr><th>Acuerdo</th><th>Categoría en el sistema</th>${CAMPOS_ESCALA.map(([,l])=>`<th>${l}</th>`).join('')}</tr></thead><tbody>`;
+    m.categorias.forEach((c,ci)=>{
+      const vig=c.catId?m.vigente[c.catId]:null;
+      html+=`<tr><td style="font-size:12px;">${c.nombre}</td>
+        <td><select onchange="_importEscalas.meses[${mi}].categorias[${ci}].catId=this.value;renderRevisionImportEscalas()" style="padding:4px 6px;border:1.5px solid ${c.catId?'var(--border)':'var(--danger)'};border-radius:6px;font-size:12px;max-width:200px;">
+          <option value="">— No cargar —</option>
+          ${_importEscalas.cats.map(x=>`<option value="${x.id}" ${x.id===c.catId?'selected':''}>${x.nombre}</option>`).join('')}
+        </select></td>
+        ${CAMPOS_ESCALA.map(([k])=>c.catId?celda(vig?.[k]!=null?Number(vig[k]):null,c.valores[k]??null):`<td style="font-size:12px;color:var(--text3);">${fmt(c.valores[k])}</td>`).join('')}</tr>`;
+    });
+    html+=`</tbody></table></div>`;
+    const ks=Object.keys(m.parametros);
+    if(ks.length){
+      html+=`<div style="margin-top:10px;font-size:12px;font-weight:600;color:var(--text2);">Parámetros</div><table><tbody>`;
+      CLAVES_PARAMETRO.filter(([k])=>k in m.parametros).forEach(([k,l])=>{
+        html+=`<tr><td style="font-size:12px;">${l}</td>${celda(m.parVig[k]??null,m.parametros[k])}</tr>`;
+      });
+      html+=`</tbody></table>`;
+    }
+    html+=`</div>`;
+  });
+  cont.innerHTML=html;
+}
+
+async function aplicarImportEscalas(){
+  if(!_importEscalas)return;
+  const btn=document.getElementById('btn-aplicar-escalas');
+  const filas=[],params=[],problemas=[];
+  _importEscalas.meses.forEach(m=>{
+    m.categorias.filter(c=>c.catId).forEach(c=>{
+      const vig=m.vigente[c.catId]||{};
+      const fila={categoria_id:c.catId,periodo:m.iso};
+      // Lo que no viene en el acuerdo se mantiene igual al valor vigente de ese mes
+      CAMPOS_ESCALA.forEach(([k])=>{fila[k]=c.valores[k]??(vig[k]!=null?Number(vig[k]):null);});
+      if(fila.basico==null){problemas.push(`${c.nombre} (${_etiquetaMes(m.iso)}): sin básico`);return;}
+      filas.push(fila);
+    });
+    Object.entries(m.parametros).forEach(([clave,valor])=>params.push({convenio_id:_convenioSeleccionadoPanelId,clave,periodo:m.iso,valor}));
+  });
+  if(!filas.length&&!params.length){alert('No hay nada para cargar: asociá al menos una categoría.');return;}
+  if(!confirm(`Se van a cargar ${filas.length} escala(s) de categoría y ${params.length} parámetro(s).`
+    +(problemas.length?`\n\nNo se cargan (falta el básico):\n${problemas.join('\n')}`:'')
+    +`\n\n¿Aplicar?`))return;
+  btn.disabled=true;btn.textContent='Aplicando...';
+  try{
+    if(filas.length){const{error}=await sb.from('categoria_escalas').upsert(filas,{onConflict:'categoria_id,periodo'});if(error)throw error;}
+    if(params.length){const{error}=await sb.from('parametros_convenio').upsert(params,{onConflict:'convenio_id,clave,periodo'});if(error)throw error;}
+    showToast(`✅ ${filas.length} escala(s) y ${params.length} parámetro(s) cargados.`);
+    cerrarModal('modal-importar-escalas');
+    document.getElementById('importar-escalas-texto').value='';
+    _importEscalas=null;
+    await cargarEscalasMes();
+  }catch(err){
+    alert('No se pudo aplicar: '+err.message);
+  }finally{
+    btn.disabled=false;btn.textContent='✅ Aplicar escalas';
+  }
 }
 
 async function copiarEscalasAlMes(){
