@@ -4962,7 +4962,8 @@ function resolverConceptosPlantilla(filas){
       pctFilas.forEach(f=>{
         if(resueltos[f.codigo]!=null||!f.base_codigo)return;
         let base=null;
-        if(f.base_codigo==='legajo_os')base=_plantillaBaseObraSocial;
+        if(f.base_codigo==='legajo_os')base=_plantillaBaseObraSocial!=null
+          ?_plantillaBaseObraSocial*(f.cantidad!=null?Math.min(1,Number(f.cantidad)/30):1):null;
         else if(f.base_codigo==='basico_completo')base=_plantillaBasicoCompleto??_plantillaSueldoBasico;
         else base=resueltos[f.base_codigo];
         if(base!=null){resueltos[f.codigo]=r2(base*f.valor/100);cambio=true;}
@@ -5018,10 +5019,10 @@ function verVistaPreviaPlantilla(){
     const importe=resueltos[f.codigo];
     const nombre=nombreConcepto(f.codigo);
     const origenTexto=f.calculo!=='pct'?'Fijo'
-      :f.base_codigo==='legajo_os'?(_plantillaBaseObraSocial!=null?`${f.valor}% de ${mon(_plantillaBaseObraSocial)} (base OS jornada completa, legajo)`:'⚠️ base "legajo_os" — no hay valor cargado en el legajo')
+      :f.base_codigo==='legajo_os'?(_plantillaBaseObraSocial!=null?`${f.valor}% de ${mon(_plantillaBaseObraSocial)}${f.cantidad!=null?` × ${f.cantidad}/30 días`:''} (base OS jornada completa)`:'⚠️ base "legajo_os" — no hay valor cargado en el legajo')
       :f.base_codigo==='basico_completo'?`${f.valor}% de ${mon(_plantillaBasicoCompleto??_plantillaSueldoBasico??0)} (básico completo del mes)`
       :f.base_codigo?(resueltos[f.base_codigo]!=null?`${f.valor}% de ${mon(resueltos[f.base_codigo])} (conc. ${f.base_codigo})`:`⚠️ ${f.valor}% de conc. ${f.base_codigo} — no está en la plantilla`)
-      :`${f.valor}% de ${mon(bruto)} (bruto fijo)`;
+      :`${f.valor}% de ${mon(bruto)} (bruto remunerativo)`;
     return `<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:12px;border-bottom:0.5px solid var(--border);">
       <span><span style="color:var(--text3);">${f.codigo}</span> ${nombre} <span style="color:var(--text3);font-size:11px;">— ${origenTexto}</span></span>
       <strong>${importe!=null?mon(importe):'—'}</strong>
@@ -5105,14 +5106,14 @@ async function calcularDesdeConvenio(){
   try{
     const avisos=[];
     const{data:emp}=await sb.from('empleados').select('fecha_ingreso').eq('id',_plantillaEmpleadoId).maybeSingle();
-    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,base_obra_social,afiliado_sindicato,fecha_baja,sueldo_basico').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
+    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,base_obra_social,obra_social,afiliado_sindicato,fecha_baja,sueldo_basico').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
     if(!leg?.convenio||!leg?.categoria){alert('El legajo no tiene convenio y categoría cargados.');return;}
-    const{data:conv}=await sb.from('convenios_colectivos').select('id').eq('nombre',leg.convenio).limit(1).maybeSingle();
+    const{data:conv}=await sb.from('convenios_colectivos').select('id,obra_social_gremio').eq('nombre',leg.convenio).limit(1).maybeSingle();
     if(!conv){alert(`No encontré el convenio "${leg.convenio}".`);return;}
-    const{data:cat}=await sb.from('categorias_convenio').select('id,nombre').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
+    const{data:cat}=await sb.from('categorias_convenio').select('id,nombre,base_os_completa').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
     if(!cat){alert(`No encontré la categoría "${leg.categoria}" en el convenio.`);return;}
     const primeroISO=`${periodo}-01`;
-    const{data:esc}=await sb.from('categoria_escalas').select('periodo,basico,presentismo,asig_nr').eq('categoria_id',cat.id).lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
+    const{data:esc}=await sb.from('categoria_escalas').select('periodo,basico,presentismo,asig_nr,base_os_completa').eq('categoria_id',cat.id).lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
     const{data:pars}=await sb.from('parametros_convenio').select('clave,periodo,valor').eq('convenio_id',conv.id).lte('periodo',primeroISO).order('periodo',{ascending:false});
     const param={};(pars||[]).forEach(q=>{if(param[q.clave]==null)param[q.clave]=Number(q.valor);});
     const{data:tasas}=await sb.from('antiguedad_convenio').select('desde_anios,hasta_anios,porcentaje_por_anio').eq('convenio_id',conv.id);
@@ -5192,7 +5193,30 @@ async function calcularDesdeConvenio(){
     const pct=(codigo,valor,base)=>calc.push({codigo,calculo:'pct',valor,base_codigo:base||null});
     pct(CODIGOS_MOTOR.jubilacion,11);
     pct(CODIGOS_MOTOR.ley19032,3);
-    pct(CODIGOS_MOTOR.obraSocial,3,leg.base_obra_social!=null?'legajo_os':null);
+    // Obra social: media jornada con la obra social del gremio aporta sobre la base de
+    // jornada completa de la categoría (prorrateada por días en un mes parcial).
+    const osEmpleado=normalizarTexto(resolverNombreObraSocial(leg.obra_social||''));
+    const osGremio=conv.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
+    const reglaOS=media&&!!osGremio&&osEmpleado===osGremio;
+    let baseOS=null;
+    if(reglaOS){
+      const baseConvenio=esc?.base_os_completa!=null?Number(esc.base_os_completa)
+        :cat.base_os_completa!=null?Number(cat.base_os_completa):null;
+      baseOS=leg.base_obra_social!=null?Number(leg.base_obra_social):baseConvenio;
+      if(baseOS==null)avisos.push(`obra social del gremio en media jornada, pero falta la base OS de jornada completa de "${cat.nombre}" (cargala en Convenios)`);
+      else{
+        if(leg.base_obra_social==null){
+          // Se completa en el legajo para que la usen también la plantilla guardada y la generación en lote
+          await sb.from('legajo_empleado').update({base_obra_social:baseOS}).eq('empleado_id',_plantillaEmpleadoId);
+          avisos.push(`se cargó en el legajo la base OS de jornada completa (${mon(baseOS)})`);
+        } else if(baseConvenio!=null&&Math.abs(baseConvenio-baseOS)>=0.01){
+          avisos.push(`la base OS del legajo (${mon(baseOS)}) es distinta a la del convenio (${mon(baseConvenio)})`);
+        }
+        _plantillaBaseObraSocial=baseOS;
+      }
+    }
+    if(baseOS!=null)calc.push({codigo:CODIGOS_MOTOR.obraSocial,calculo:'pct',valor:3,base_codigo:'legajo_os',cantidad:parcial?diasTrab:null});
+    else pct(CODIGOS_MOTOR.obraSocial,3);
     if(!leg.afiliado_sindicato)pct(CODIGOS_MOTOR.solidario,2);
     else avisos.push('afiliado al sindicato: cargá la cuota sindical a mano');
     if(asigNR)pct(CODIGOS_MOTOR.aporteNR,2,CODIGOS_MOTOR.asigNR);
@@ -5207,6 +5231,7 @@ async function calcularDesdeConvenio(){
 
     const detalle=[
       media?'media jornada':'jornada completa',
+      baseOS!=null?`obra social sobre base de jornada completa ${mon(baseOS)}${parcial?` × ${diasTrab}/30`:''}`:'',
       parcial?`${diasTrab} días trabajados (${diasTrab}/30)`:'mes completo',
       `viático ${diasViatico} día(s)`,
       faltasInj?`${faltasInj} falta(s) injustificada(s) descontada(s)`:'',
