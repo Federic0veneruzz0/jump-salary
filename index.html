@@ -3528,7 +3528,7 @@ async function cargarEscalasMes(){
   const iso=_mesISO();
   const falta=msg=>{cont.innerHTML=`<div class="card" style="padding:14px;margin-top:12px;font-size:12px;color:var(--danger);">No se pudieron leer las escalas: ${msg}. Si todavía no creaste las tablas categoria_escalas, parametros_convenio y antiguedad_convenio en Supabase, hay que correr ese SQL primero.</div>`;};
 
-  const{data:cats,error:errC}=await sb.from('categorias_convenio').select('id,nombre').eq('convenio_id',_convenioSeleccionadoPanelId);
+  const{data:cats,error:errC}=await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',_convenioSeleccionadoPanelId);
   if(errC){falta(errC.message);return;}
   _escalasCats=(cats||[]).sort(_ordenCategorias);
   const ids=_escalasCats.map(x=>x.id);
@@ -3553,7 +3553,14 @@ async function cargarEscalasMes(){
       <td>${inp(`guardarEscala('${x.id}','presentismo'`,e?.presentismo,100)}</td>
       <td>${inp(`guardarEscala('${x.id}','asig_nr'`,e?.asig_nr,100)}</td>
       <td>${inp(`guardarEscala('${x.id}','plus_coordinador'`,e?.plus_coordinador,100)}</td>
-      <td>${inp(`guardarEscala('${x.id}','base_os_completa'`,e?.base_os_completa)}</td>
+      <td>${(()=>{
+        const auto=_baseOSAuto(x);
+        const manual=e?.base_os_completa!=null;
+        const opts=`<option value="">— sin equivalente —</option>`+_escalasCats.filter(c=>c.id!==x.id).map(c=>`<option value="${c.id}" ${c.id===x.equivalente_completa_id?'selected':''}>${c.nombre}</option>`).join('');
+        return `${inp(`guardarEscala('${x.id}','base_os_completa'`,e?.base_os_completa)}
+          ${auto!=null?`<div style="font-size:11px;margin-top:2px;color:${manual?'var(--text3)':'var(--navy2)'};font-weight:600;">${manual?'manual · auto sería ':'auto: '}${mon(auto)}</div>`:''}
+          <select title="Categoría de jornada completa equivalente (para calcular la base OS automática)" onchange="guardarEquivalenteCompleta('${x.id}',this.value)" style="margin-top:3px;max-width:150px;padding:3px 4px;border:1px solid var(--border);border-radius:5px;font-size:11px;color:var(--text3);">${opts}</select>`;
+      })()}</td>
       <td style="font-size:12px;white-space:nowrap;">${_etiquetaVigencia(e,iso)}</td></tr>`;
   }).join('');
   const hayHeredadas=_escalasCats.some(x=>_escalasEfectivas[x.id]&&_escalasEfectivas[x.id].periodo!==iso);
@@ -3574,7 +3581,7 @@ async function cargarEscalasMes(){
       </div>
     </div>
     <div style="font-size:11px;color:var(--text3);margin-bottom:10px;">Rige la última escala cargada con fecha igual o anterior al mes elegido. Al editar un valor se crea o actualiza la escala de <strong>${_etiquetaMes(iso)}</strong> y los meses anteriores no cambian. Nada de esto modifica legajos ni recibos.</div>
-    ${_escalasCats.length?`<div style="overflow-x:auto;"><table><thead><tr><th>Categoría</th><th>Básico</th><th>Presentismo</th><th>Asig. no rem.</th><th>Plus coordinador</th><th>Base OS jornada completa</th><th>Vigente</th></tr></thead><tbody>${filas}</tbody></table></div>`:'<div style="font-size:13px;color:var(--text3);">Este convenio todavía no tiene categorías.</div>'}
+    ${_escalasCats.length?`<div style="overflow-x:auto;"><table><thead><tr><th>Categoría</th><th>Básico</th><th>Presentismo</th><th>Asig. no rem.</th><th>Plus coordinador</th><th>Base OS jornada completa<div style="font-weight:400;text-transform:none;font-size:10px;">vacía = automática</div></th><th>Vigente</th></tr></thead><tbody>${filas}</tbody></table></div>`:'<div style="font-size:13px;color:var(--text3);">Este convenio todavía no tiene categorías.</div>'}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
       <button class="btn-sm btn-gold" onclick="abrirImportarEscalas()">📥 Importar escalas</button>
       ${hayHeredadas?`<button class="btn-sm btn-outline" onclick="copiarEscalasAlMes()">Crear ${_etiquetaMes(iso)} copiando los valores vigentes</button>`:''}
@@ -3591,6 +3598,22 @@ async function cargarEscalasMes(){
     <div style="font-size:12px;color:var(--text3);margin-top:12px;"><strong>Antigüedad:</strong> ${txtAntig||'sin tasas cargadas'}.</div>
   </div>`;
   setPeriodo('escalas-periodo',_escalasMes);
+}
+
+// Base OS automática de una categoría de jornada reducida: ingreso conformado
+// (básico + presentismo + asig. no rem.) de su equivalente de jornada completa + AIS completa.
+function _baseOSAuto(cat){
+  if(!cat?.equivalente_completa_id)return null;
+  const e=_escalasEfectivas[cat.equivalente_completa_id];
+  const ais=_paramsEfectivos?.ais_completa?.valor;
+  if(e?.basico==null||ais==null)return null;
+  return Number(e.basico)+Number(e.presentismo||0)+Number(e.asig_nr||0)+Number(ais);
+}
+async function guardarEquivalenteCompleta(catId,eqId){
+  const{error}=await sb.from('categorias_convenio').update({equivalente_completa_id:eqId||null}).eq('id',catId);
+  if(error){alert('No se pudo guardar: '+error.message);return;}
+  showToast('✅ Equivalente guardado.');
+  await cargarEscalasMes();
 }
 
 function cambiarMesEscalas(valor){
@@ -4780,7 +4803,7 @@ async function generarBorradoresLote(){
     for(const t of aHacer){
       const nom=t.empleado.nombre;
       try{
-        const filas=ordenarFilasPorTipo(t.filas.map(f=>({codigo:String(f.codigo),calculo:f.calculo||'fijo',valor:Number(f.valor)||0,base_codigo:f.base_codigo||null,cantidad:f.cantidad??null})));
+        const filas=ordenarFilasPorTipo(t.filas.map(f=>({codigo:String(f.codigo),calculo:f.calculo||'fijo',valor:Number(f.valor)||0,base_codigo:f.base_codigo||null,cantidad:f.cantidad??null,base_monto:f.base_monto??null})));
         const{data:emp}=await sb.from('empleados').select('nombre,cuil,fecha_ingreso').eq('id',t.empleado.id).maybeSingle();
         const{data:leg}=await sb.from('legajo_empleado').select('numero_legajo,categoria,cod_modalidad,fecha_baja,sueldo_basico,base_obra_social').eq('empleado_id',t.empleado.id).maybeSingle();
         _plantillaEmpleadoId=t.empleado.id;_plantillaEmpleadoNombre=nom;
@@ -4920,7 +4943,7 @@ function filaPlantillaHTML(f){
     ?`${nombreConcepto(f.codigo)} (legajo: ${mon(_plantillaSueldoBasico)})`
     :nombreConcepto(f.codigo);
   const cant=f.cantidad!=null&&f.cantidad!==''?Number(f.cantidad):null;
-  return `<tr data-cantidad="${cant??''}">
+  return `<tr data-cantidad="${cant??''}" data-base-monto="${f.base_monto??''}">
     <td style="padding:4px 6px;"><input type="text" class="pl-codigo" list="datalist-conceptos-nombres" placeholder="cód. o nombre" value="${f.codigo||''}" style="width:110px;padding:6px;border:1.5px solid var(--border);border-radius:6px;" oninput="onInputCodigoPlantilla(this)"></td>
     <td style="padding:4px 6px;"><span class="pl-nombre-ref" style="color:var(--text3);font-size:12px;">${nombreRef}</span>${cant!=null?`<span class="pl-cant" style="font-size:12px;font-weight:600;color:var(--navy2);"> · ${cant} día(s)</span>`:''}</td>
     <td style="padding:4px 6px;"><select class="pl-calculo" style="padding:6px;border:1.5px solid var(--border);border-radius:6px;">
@@ -4986,7 +5009,7 @@ function onInputCodigoPlantilla(input){
   const codigoFinal=input.value.trim();
   const tr=input.closest('tr');
   tr.querySelector('.pl-nombre-ref').textContent=nombreConcepto(codigoFinal);
-  tr.dataset.cantidad='';tr.querySelector('.pl-cant')?.remove();
+  tr.dataset.cantidad='';tr.dataset.baseMonto='';tr.querySelector('.pl-cant')?.remove();
 
   if(esConceptoBasico(codigoFinal)&&_plantillaSueldoBasico!=null){
     const inputValor=tr.querySelector('.pl-valor');
@@ -5063,6 +5086,7 @@ function leerFilasPlantillaUI(){
     valor:parseFloat(tr.querySelector('.pl-valor').value)||0,
     base_codigo:tr.querySelector('.pl-base').value.trim()||null,
     cantidad:tr.dataset.cantidad!==''&&tr.dataset.cantidad!=null?Number(tr.dataset.cantidad):null,
+    base_monto:tr.dataset.baseMonto!==''&&tr.dataset.baseMonto!=null?Number(tr.dataset.baseMonto):null,
   })).filter(f=>f.codigo);
 }
 
@@ -5143,8 +5167,10 @@ function resolverConceptosPlantilla(filas){
       pctFilas.forEach(f=>{
         if(resueltos[f.codigo]!=null||!f.base_codigo)return;
         let base=null;
-        if(f.base_codigo==='legajo_os')base=_plantillaBaseObraSocial!=null
-          ?_plantillaBaseObraSocial*(f.cantidad!=null?Math.min(1,Number(f.cantidad)/30):1):null;
+        if(f.base_codigo==='legajo_os'){
+          const b=f.base_monto??_plantillaBaseObraSocial;
+          base=b!=null?b*(f.cantidad!=null?Math.min(1,Number(f.cantidad)/30):1):null;
+        }
         else if(f.base_codigo==='basico_completo')base=_plantillaBasicoCompleto??_plantillaSueldoBasico;
         else base=resueltos[f.base_codigo];
         if(base!=null){resueltos[f.codigo]=r2(base*f.valor/100);cambio=true;}
@@ -5200,7 +5226,7 @@ function verVistaPreviaPlantilla(){
     const importe=resueltos[f.codigo];
     const nombre=nombreConcepto(f.codigo);
     const origenTexto=f.calculo!=='pct'?'Fijo'
-      :f.base_codigo==='legajo_os'?(_plantillaBaseObraSocial!=null?`${f.valor}% de ${mon(_plantillaBaseObraSocial)}${f.cantidad!=null?` × ${f.cantidad}/30 días`:''} (base OS jornada completa)`:'⚠️ base "legajo_os" — no hay valor cargado en el legajo')
+      :f.base_codigo==='legajo_os'?((f.base_monto??_plantillaBaseObraSocial)!=null?`${f.valor}% de ${mon(f.base_monto??_plantillaBaseObraSocial)}${f.cantidad!=null?` × ${f.cantidad}/30 días`:''} (base OS jornada completa)`:'⚠️ base "legajo_os" — no hay valor cargado en el legajo')
       :f.base_codigo==='basico_completo'?`${f.valor}% de ${mon(_plantillaBasicoCompleto??_plantillaSueldoBasico??0)} (básico completo del mes)`
       :f.base_codigo?(resueltos[f.base_codigo]!=null?`${f.valor}% de ${mon(resueltos[f.base_codigo])} (conc. ${f.base_codigo})`:`⚠️ ${f.valor}% de conc. ${f.base_codigo} — no está en la plantilla`)
       :`${f.valor}% de ${mon(bruto)} (bruto remunerativo)`;
@@ -5291,7 +5317,7 @@ async function calcularDesdeConvenio(){
     if(!leg?.convenio||!leg?.categoria){alert('El legajo no tiene convenio y categoría cargados.');return;}
     const{data:conv}=await sb.from('convenios_colectivos').select('id,obra_social_gremio').eq('nombre',leg.convenio).limit(1).maybeSingle();
     if(!conv){alert(`No encontré el convenio "${leg.convenio}".`);return;}
-    const{data:cat}=await sb.from('categorias_convenio').select('id,nombre,base_os_completa').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
+    const{data:cat}=await sb.from('categorias_convenio').select('id,nombre,base_os_completa,equivalente_completa_id').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
     if(!cat){alert(`No encontré la categoría "${leg.categoria}" en el convenio.`);return;}
     const primeroISO=`${periodo}-01`;
     const{data:esc}=await sb.from('categoria_escalas').select('periodo,basico,presentismo,asig_nr,base_os_completa,plus_coordinador').eq('categoria_id',cat.id).lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
@@ -5385,22 +5411,26 @@ async function calcularDesdeConvenio(){
     const reglaOS=media&&tieneOSGremio;
     let baseOS=null;
     if(reglaOS){
-      const baseConvenio=esc?.base_os_completa!=null?Number(esc.base_os_completa)
-        :cat.base_os_completa!=null?Number(cat.base_os_completa):null;
-      baseOS=leg.base_obra_social!=null?Number(leg.base_obra_social):baseConvenio;
-      if(baseOS==null)avisos.push(`obra social del gremio en media jornada, pero falta la base OS de jornada completa de "${cat.nombre}" (cargala en Convenios)`);
+      // Base del mes: la cargada a mano en la escala; si no, la automática
+      // (ingreso conformado de la categoría de jornada completa equivalente + AIS completa);
+      // si no, la de la categoría; y como último recurso, la del legajo.
+      let baseConvenio=esc?.base_os_completa!=null?Number(esc.base_os_completa):null;
+      if(baseConvenio==null&&cat.equivalente_completa_id){
+        const{data:escEq}=await sb.from('categoria_escalas').select('basico,presentismo,asig_nr').eq('categoria_id',cat.equivalente_completa_id)
+          .lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
+        if(escEq?.basico!=null&&param.ais_completa!=null)
+          baseConvenio=Number(escEq.basico)+Number(escEq.presentismo||0)+Number(escEq.asig_nr||0)+param.ais_completa;
+      }
+      if(baseConvenio==null&&cat.base_os_completa!=null)baseConvenio=Number(cat.base_os_completa);
+      baseOS=baseConvenio??(leg.base_obra_social!=null?Number(leg.base_obra_social):null);
+      if(baseOS==null)avisos.push(`obra social del gremio en media jornada, pero falta la base OS de jornada completa de "${cat.nombre}": asociale su categoría de jornada completa en Convenios → Escalas por mes`);
       else{
-        if(leg.base_obra_social==null){
-          // Se completa en el legajo para que la usen también la plantilla guardada y la generación en lote
-          await sb.from('legajo_empleado').update({base_obra_social:baseOS}).eq('empleado_id',_plantillaEmpleadoId);
-          avisos.push(`se cargó en el legajo la base OS de jornada completa (${mon(baseOS)})`);
-        } else if(baseConvenio!=null&&Math.abs(baseConvenio-baseOS)>=0.01){
-          avisos.push(`la base OS del legajo (${mon(baseOS)}) es distinta a la del convenio (${mon(baseConvenio)})`);
-        }
+        if(baseConvenio!=null&&leg.base_obra_social!=null&&Math.abs(baseConvenio-Number(leg.base_obra_social))>=0.01)
+          avisos.push(`se usó la base del convenio del mes (${mon(baseConvenio)}); el legajo tiene ${mon(Number(leg.base_obra_social))}`);
         _plantillaBaseObraSocial=baseOS;
       }
     }
-    if(baseOS!=null)calc.push({codigo:CODIGOS_MOTOR.obraSocial,calculo:'pct',valor:3,base_codigo:'legajo_os',cantidad:parcial?diasTrab:null});
+    if(baseOS!=null)calc.push({codigo:CODIGOS_MOTOR.obraSocial,calculo:'pct',valor:3,base_codigo:'legajo_os',cantidad:parcial?diasTrab:null,base_monto:r2(baseOS)});
     else pct(CODIGOS_MOTOR.obraSocial,3);
     // Sindicato: 3 % si está afiliado (cuota), 2 % si no (aporte solidario).
     // El aporte sobre la asignación no remunerativa (211) sigue la misma tasa.
@@ -5486,6 +5516,7 @@ async function persistirPlantilla(periodo,tipo,filas){
     valor:f.valor,
     base_codigo:f.base_codigo,
     cantidad:f.cantidad??null,
+    base_monto:f.base_monto??null,
   }));
   const{error}=await sb.from('conceptos_empleado').insert(filasInsert);
   if(error)throw error;
