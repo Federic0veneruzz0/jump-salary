@@ -3714,7 +3714,7 @@ function renderRevisionImportEscalas(){
     m.categorias.forEach((c,ci)=>{
       const vig=c.catId?m.vigente[c.catId]:null;
       html+=`<tr><td style="font-size:12px;">${c.nombre}</td>
-        <td><select onchange="_importEscalas.meses[${mi}].categorias[${ci}].catId=this.value;renderRevisionImportEscalas()" style="padding:4px 6px;border:1.5px solid ${c.catId?'var(--border)':'var(--danger)'};border-radius:6px;font-size:12px;max-width:200px;">
+        <td><select onchange="asociarCategoriaImport(${mi},${ci},this.value)" style="padding:4px 6px;border:1.5px solid ${c.catId?'var(--border)':'var(--danger)'};border-radius:6px;font-size:12px;max-width:200px;">
           <option value="">— No cargar —</option>
           ${_importEscalas.cats.map(x=>`<option value="${x.id}" ${x.id===c.catId?'selected':''}>${x.nombre}</option>`).join('')}
         </select></td>
@@ -3732,6 +3732,13 @@ function renderRevisionImportEscalas(){
     html+=`</div>`;
   });
   cont.innerHTML=html;
+}
+
+// Al asociar una categoría del acuerdo, la misma asociación se aplica en todos los meses
+function asociarCategoriaImport(mi,ci,catId){
+  const nombre=_importEscalas.meses[mi].categorias[ci].nombre;
+  _importEscalas.meses.forEach(m=>m.categorias.forEach(c=>{if(c.nombre===nombre)c.catId=catId;}));
+  renderRevisionImportEscalas();
 }
 
 async function aplicarImportEscalas(){
