@@ -771,7 +771,7 @@ tr:last-child td{border-bottom:none;}
         </label>
         <button class="btn-sm btn-gold" id="btn-calcular-convenio" onclick="calcularDesdeConvenio()">Calcular</button>
       </div>
-      <div style="font-size:11px;color:var(--text3);margin-top:8px;">Ingreso y baja dentro del mes se toman del empleado y del legajo. Reemplaza en la grilla los conceptos que calcula (1, 3, 7, 8, 103, 105, 111, 416, 415, 201, 202, 203, 206, 211) y deja los demás (embargos, adicionales, etc.).</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:8px;">Ingreso y baja dentro del mes se toman del empleado y del legajo. Reemplaza en la grilla los conceptos que calcula (1, 3, 7, 8, 11, 103, 105, 111, 416, 415, 201, 202, 203, 206, 211, 221) y deja los demás (embargos, adicionales, etc.).</div>
     </div>
     <div id="plantilla-estado" style="font-size:12px;color:var(--text3);margin-bottom:8px;"></div>
     <div style="overflow-x:auto;">
@@ -3512,7 +3512,7 @@ async function cargarEscalasMes(){
 
   _escalasEfectivas={};
   if(ids.length){
-    const{data,error}=await sb.from('categoria_escalas').select('categoria_id,periodo,basico,presentismo,asig_nr,base_os_completa').in('categoria_id',ids).lte('periodo',iso).order('periodo',{ascending:false});
+    const{data,error}=await sb.from('categoria_escalas').select('categoria_id,periodo,basico,presentismo,asig_nr,base_os_completa,plus_coordinador').in('categoria_id',ids).lte('periodo',iso).order('periodo',{ascending:false});
     if(error){falta(error.message);return;}
     (data||[]).forEach(f=>{if(!_escalasEfectivas[f.categoria_id])_escalasEfectivas[f.categoria_id]=f;});
   }
@@ -3529,6 +3529,7 @@ async function cargarEscalasMes(){
       <td>${inp(`guardarEscala('${x.id}','basico'`,e?.basico)}</td>
       <td>${inp(`guardarEscala('${x.id}','presentismo'`,e?.presentismo,100)}</td>
       <td>${inp(`guardarEscala('${x.id}','asig_nr'`,e?.asig_nr,100)}</td>
+      <td>${inp(`guardarEscala('${x.id}','plus_coordinador'`,e?.plus_coordinador,100)}</td>
       <td>${inp(`guardarEscala('${x.id}','base_os_completa'`,e?.base_os_completa)}</td>
       <td style="font-size:12px;white-space:nowrap;">${_etiquetaVigencia(e,iso)}</td></tr>`;
   }).join('');
@@ -3546,7 +3547,7 @@ async function cargarEscalasMes(){
       <input type="month" value="${_escalasMes}" onchange="cambiarMesEscalas(this.value)" style="padding:6px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
     </div>
     <div style="font-size:11px;color:var(--text3);margin-bottom:10px;">Rige la última escala cargada con fecha igual o anterior al mes elegido. Al editar un valor se crea o actualiza la escala de <strong>${_etiquetaMes(iso)}</strong> y los meses anteriores no cambian. Nada de esto modifica legajos ni recibos.</div>
-    ${_escalasCats.length?`<div style="overflow-x:auto;"><table><thead><tr><th>Categoría</th><th>Básico</th><th>Presentismo</th><th>Asig. no rem.</th><th>Base OS jornada completa</th><th>Vigente</th></tr></thead><tbody>${filas}</tbody></table></div>`:'<div style="font-size:13px;color:var(--text3);">Este convenio todavía no tiene categorías.</div>'}
+    ${_escalasCats.length?`<div style="overflow-x:auto;"><table><thead><tr><th>Categoría</th><th>Básico</th><th>Presentismo</th><th>Asig. no rem.</th><th>Plus coordinador</th><th>Base OS jornada completa</th><th>Vigente</th></tr></thead><tbody>${filas}</tbody></table></div>`:'<div style="font-size:13px;color:var(--text3);">Este convenio todavía no tiene categorías.</div>'}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
       ${hayHeredadas?`<button class="btn-sm btn-outline" onclick="copiarEscalasAlMes()">Crear ${_etiquetaMes(iso)} copiando los valores vigentes</button>`:''}
       <button class="btn-sm btn-outline" onclick="aplicarEscalasComoVigentes()" title="Copia el básico y la base OS de este mes a los valores que hoy usan los legajos (tabla de arriba)">Usar este mes como valores vigentes de los legajos</button>
@@ -3574,7 +3575,7 @@ async function guardarEscala(catId,campo,valorStr){
   const ef=_escalasEfectivas[catId]||{};
   const actual=ef[campo]!=null?Number(ef[campo]):null;
   if((actual==null&&nuevo==null)||(actual!=null&&nuevo!=null&&Math.abs(actual-nuevo)<0.005))return;
-  const fila={basico:ef.basico??null,presentismo:ef.presentismo??null,asig_nr:ef.asig_nr??null,base_os_completa:ef.base_os_completa??null};
+  const fila={basico:ef.basico??null,presentismo:ef.presentismo??null,asig_nr:ef.asig_nr??null,base_os_completa:ef.base_os_completa??null,plus_coordinador:ef.plus_coordinador??null};
   fila[campo]=nuevo;
   if(fila.basico==null){alert('Cargá primero el básico de este mes para esta categoría.');await cargarEscalasMes();return;}
   const{error}=await sb.from('categoria_escalas').upsert({categoria_id:catId,periodo:_mesISO(),...fila},{onConflict:'categoria_id,periodo'});
@@ -3600,7 +3601,7 @@ async function copiarEscalasAlMes(){
   const pend=_escalasCats.filter(x=>{const e=_escalasEfectivas[x.id];return e&&e.periodo!==iso;});
   if(!pend.length){alert('Todas las categorías ya tienen escala propia en este mes.');return;}
   if(!confirm(`Se va a crear la escala de ${_etiquetaMes(iso)} para ${pend.length} categoría(s), copiando los valores vigentes. Después los modificás con los nuevos importes.`))return;
-  const filas=pend.map(x=>{const e=_escalasEfectivas[x.id];return{categoria_id:x.id,periodo:iso,basico:e.basico,presentismo:e.presentismo,asig_nr:e.asig_nr,base_os_completa:e.base_os_completa};});
+  const filas=pend.map(x=>{const e=_escalasEfectivas[x.id];return{categoria_id:x.id,periodo:iso,basico:e.basico,presentismo:e.presentismo,asig_nr:e.asig_nr,base_os_completa:e.base_os_completa,plus_coordinador:e.plus_coordinador??null};});
   const{error}=await sb.from('categoria_escalas').upsert(filas,{onConflict:'categoria_id,periodo'});
   if(error){alert('No se pudo crear la escala: '+error.message);return;}
   showToast(`✅ Escala de ${_etiquetaMes(iso)} creada.`);
@@ -5087,7 +5088,7 @@ function descuentoPresentismo(injust,just){
   return 100;
 }
 
-const CODIGOS_MOTOR={basico:'1',presentismo:'7',ais:'8',antiguedad:'3',
+const CODIGOS_MOTOR={basico:'1',presentismo:'7',ais:'8',antiguedad:'3',plusCoord:'11',osNR:'221',
   descDias:'103',descPresentismo:'105',descAIS:'111',asigNR:'416',viatico:'415',
   jubilacion:'201',ley19032:'202',obraSocial:'203',solidario:'206',aporteNR:'211'};
 
@@ -5113,7 +5114,7 @@ async function calcularDesdeConvenio(){
     const{data:cat}=await sb.from('categorias_convenio').select('id,nombre,base_os_completa').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
     if(!cat){alert(`No encontré la categoría "${leg.categoria}" en el convenio.`);return;}
     const primeroISO=`${periodo}-01`;
-    const{data:esc}=await sb.from('categoria_escalas').select('periodo,basico,presentismo,asig_nr,base_os_completa').eq('categoria_id',cat.id).lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
+    const{data:esc}=await sb.from('categoria_escalas').select('periodo,basico,presentismo,asig_nr,base_os_completa,plus_coordinador').eq('categoria_id',cat.id).lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
     const{data:pars}=await sb.from('parametros_convenio').select('clave,periodo,valor').eq('convenio_id',conv.id).lte('periodo',primeroISO).order('periodo',{ascending:false});
     const param={};(pars||[]).forEach(q=>{if(param[q.clave]==null)param[q.clave]=Number(q.valor);});
     const{data:tasas}=await sb.from('antiguedad_convenio').select('desde_anios,hasta_anios,porcentaje_por_anio').eq('convenio_id',conv.id);
@@ -5166,6 +5167,9 @@ async function calcularDesdeConvenio(){
     const ais=param[media?'ais_reducida':'ais_completa'];
     if(ais!=null)fijo(CODIGOS_MOTOR.ais,ais*factor);else avisos.push('sin adicional de integración social');
 
+    // Plus coordinador (por categoría, de la escala del mes), remunerativo, se prorratea como el básico
+    if(esc?.plus_coordinador!=null&&Number(esc.plus_coordinador)>0)fijo(CODIGOS_MOTOR.plusCoord,Number(esc.plus_coordinador)*factor);
+
     // Descuentos por ausencias (100-199): se muestran aparte, debajo de los haberes enteros
     if(faltasInj>0){
       fijo(CODIGOS_MOTOR.descDias,basicoCompleto/30*faltasInj,faltasInj);     // 103 días de faltas injustificadas
@@ -5197,7 +5201,8 @@ async function calcularDesdeConvenio(){
     // jornada completa de la categoría (prorrateada por días en un mes parcial).
     const osEmpleado=normalizarTexto(resolverNombreObraSocial(leg.obra_social||''));
     const osGremio=conv.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
-    const reglaOS=media&&!!osGremio&&osEmpleado===osGremio;
+    const tieneOSGremio=!!osGremio&&osEmpleado===osGremio;
+    const reglaOS=media&&tieneOSGremio;
     let baseOS=null;
     if(reglaOS){
       const baseConvenio=esc?.base_os_completa!=null?Number(esc.base_os_completa)
@@ -5217,9 +5222,13 @@ async function calcularDesdeConvenio(){
     }
     if(baseOS!=null)calc.push({codigo:CODIGOS_MOTOR.obraSocial,calculo:'pct',valor:3,base_codigo:'legajo_os',cantidad:parcial?diasTrab:null});
     else pct(CODIGOS_MOTOR.obraSocial,3);
-    if(!leg.afiliado_sindicato)pct(CODIGOS_MOTOR.solidario,2);
-    else avisos.push('afiliado al sindicato: cargá la cuota sindical a mano');
-    if(asigNR)pct(CODIGOS_MOTOR.aporteNR,2,CODIGOS_MOTOR.asigNR);
+    // Sindicato: 3 % si está afiliado (cuota), 2 % si no (aporte solidario).
+    // El aporte sobre la asignación no remunerativa (211) sigue la misma tasa.
+    const tasaSind=leg.afiliado_sindicato?3:2;
+    pct(CODIGOS_MOTOR.solidario,tasaSind);
+    if(asigNR)pct(CODIGOS_MOTOR.aporteNR,tasaSind,CODIGOS_MOTOR.asigNR);
+    // Obra social del gremio: aporta además el 3 % sobre la asignación no remunerativa (221)
+    if(asigNR&&tieneOSGremio)pct(CODIGOS_MOTOR.osNR,3,CODIGOS_MOTOR.asigNR);
 
     // Mezcla: reemplaza los códigos del motor y conserva el resto de la grilla
     _ultimoCalculoPlantilla={};
