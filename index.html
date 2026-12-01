@@ -3691,6 +3691,15 @@ async function revisarImportEscalas(){
     if(hit.length===1)return hit[0].id;
     const sinEsp=x=>n(x).replace(/[^a-z0-9\/]/g,'');
     hit=catsOrd.filter(c=>sinEsp(c.nombre)===sinEsp(nombre));
+    if(hit.length===1)return hit[0].id;
+    // Sinónimos de jornada: "jornada reducida" = "1/2" = "media"; "jornada completa" = sin aclarar
+    const clave=x=>{
+      let t=n(x).replace(/["'°º]/g,' ').replace(/\b1\s*(ro|ra|er)?\b/g,'1');
+      const red=/(jornada\s+)?reducida|media(\s+jornada)?|1\/2/.test(t);
+      t=t.replace(/(jornada\s+)?(reducida|completa)|media(\s+jornada)?|1\/2|jornada|maestranza|u\s+of\.?\s+esp\.?/g,' ');
+      return t.replace(/[^a-z0-9]/g,'')+(red?'|R':'|C');
+    };
+    hit=catsOrd.filter(c=>clave(c.nombre)===clave(nombre));
     return hit.length===1?hit[0].id:'';
   };
 
