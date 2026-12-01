@@ -2548,7 +2548,8 @@ function extraerConceptos(datos,mapPropio){
     const val=pc(v);if(!val)return;
     const tipoPorRango=clasificarConceptoPorRango(k);
     const info=mapPropio[k]||conceptosMap[k]||(tipoPorRango?{nombre:'Concepto '+k,tipo:tipoPorRango}:{nombre:'Concepto '+k+' (código no identificado)',tipo:'desconocido'});
-    conceptos.push({cod:k,nombre:info.nombre,tipo:info.tipo,calculo:info.calculo,porcentaje:info.porcentaje,base_codigo:info.base_codigo,importe:val});
+    const cant=datos?.Cantidades?.[k];
+    conceptos.push({cod:k,nombre:cant!=null?`${info.nombre} (${cant} día${Number(cant)===1?'':'s'})`:info.nombre,tipo:info.tipo,calculo:info.calculo,porcentaje:info.porcentaje,base_codigo:info.base_codigo,importe:val});
   });
   return conceptos;
 }
@@ -4598,7 +4599,7 @@ async function generarBorradoresLote(){
     for(const t of aHacer){
       const nom=t.empleado.nombre;
       try{
-        const filas=ordenarFilasPorTipo(t.filas.map(f=>({codigo:String(f.codigo),calculo:f.calculo||'fijo',valor:Number(f.valor)||0,base_codigo:f.base_codigo||null})));
+        const filas=ordenarFilasPorTipo(t.filas.map(f=>({codigo:String(f.codigo),calculo:f.calculo||'fijo',valor:Number(f.valor)||0,base_codigo:f.base_codigo||null,cantidad:f.cantidad??null})));
         const{data:emp}=await sb.from('empleados').select('nombre,cuil,fecha_ingreso').eq('id',t.empleado.id).maybeSingle();
         const{data:leg}=await sb.from('legajo_empleado').select('numero_legajo,categoria,cod_modalidad,fecha_baja,sueldo_basico,base_obra_social').eq('empleado_id',t.empleado.id).maybeSingle();
         _plantillaEmpleadoId=t.empleado.id;_plantillaEmpleadoNombre=nom;
@@ -4737,9 +4738,10 @@ function filaPlantillaHTML(f){
   const nombreRef=esConceptoBasico(f.codigo)&&_plantillaSueldoBasico!=null
     ?`${nombreConcepto(f.codigo)} (legajo: ${mon(_plantillaSueldoBasico)})`
     :nombreConcepto(f.codigo);
-  return `<tr>
+  const cant=f.cantidad!=null&&f.cantidad!==''?Number(f.cantidad):null;
+  return `<tr data-cantidad="${cant??''}">
     <td style="padding:4px 6px;"><input type="text" class="pl-codigo" list="datalist-conceptos-nombres" placeholder="cód. o nombre" value="${f.codigo||''}" style="width:110px;padding:6px;border:1.5px solid var(--border);border-radius:6px;" oninput="onInputCodigoPlantilla(this)"></td>
-    <td style="padding:4px 6px;"><span class="pl-nombre-ref" style="color:var(--text3);font-size:12px;">${nombreRef}</span></td>
+    <td style="padding:4px 6px;"><span class="pl-nombre-ref" style="color:var(--text3);font-size:12px;">${nombreRef}</span>${cant!=null?`<span class="pl-cant" style="font-size:12px;font-weight:600;color:var(--navy2);"> · ${cant} día(s)</span>`:''}</td>
     <td style="padding:4px 6px;"><select class="pl-calculo" style="padding:6px;border:1.5px solid var(--border);border-radius:6px;">
       <option value="fijo" ${f.calculo==='fijo'?'selected':''}>Fijo</option>
       <option value="pct" ${f.calculo==='pct'?'selected':''}>%</option>
@@ -4803,6 +4805,7 @@ function onInputCodigoPlantilla(input){
   const codigoFinal=input.value.trim();
   const tr=input.closest('tr');
   tr.querySelector('.pl-nombre-ref').textContent=nombreConcepto(codigoFinal);
+  tr.dataset.cantidad='';tr.querySelector('.pl-cant')?.remove();
 
   if(esConceptoBasico(codigoFinal)&&_plantillaSueldoBasico!=null){
     const inputValor=tr.querySelector('.pl-valor');
@@ -4878,6 +4881,7 @@ function leerFilasPlantillaUI(){
     calculo:tr.querySelector('.pl-calculo').value,
     valor:parseFloat(tr.querySelector('.pl-valor').value)||0,
     base_codigo:tr.querySelector('.pl-base').value.trim()||null,
+    cantidad:tr.dataset.cantidad!==''&&tr.dataset.cantidad!=null?Number(tr.dataset.cantidad):null,
   })).filter(f=>f.codigo);
 }
 
@@ -5151,7 +5155,7 @@ async function calcularDesdeConvenio(){
     const r2=v=>Math.round(v*100)/100;
 
     const calc=[];
-    const fijo=(codigo,valor)=>{if(valor!=null&&valor>0)calc.push({codigo,calculo:'fijo',valor:r2(valor),base_codigo:null});};
+    const fijo=(codigo,valor,cantidad)=>{if(valor!=null&&valor>0)calc.push({codigo,calculo:'fijo',valor:r2(valor),base_codigo:null,cantidad:cantidad??null});};
     fijo(CODIGOS_MOTOR.basico,basicoCompleto*factor);
     // Presentismo entero; si corresponde, el descuento va aparte en el 105
     const descPres=pierdePres?100:descuentoPresentismo(faltasInj,faltasJus);
@@ -5163,8 +5167,8 @@ async function calcularDesdeConvenio(){
 
     // Descuentos por ausencias (100-199): se muestran aparte, debajo de los haberes enteros
     if(faltasInj>0){
-      fijo(CODIGOS_MOTOR.descDias,basicoCompleto/30*faltasInj);               // 103 días de faltas injustificadas
-      if(ais!=null)fijo(CODIGOS_MOTOR.descAIS,ais/30*faltasInj);              // 111 adicional de integración social por día
+      fijo(CODIGOS_MOTOR.descDias,basicoCompleto/30*faltasInj,faltasInj);     // 103 días de faltas injustificadas
+      if(ais!=null)fijo(CODIGOS_MOTOR.descAIS,ais/30*faltasInj,faltasInj);    // 111 adicional de integración social por día
     }
     if(presentismo!=null&&descPres>0)fijo(CODIGOS_MOTOR.descPresentismo,presentismo*descPres/100); // 105
     [CODIGOS_MOTOR.descDias,CODIGOS_MOTOR.descPresentismo,CODIGOS_MOTOR.descAIS].forEach(c=>{
@@ -5267,6 +5271,7 @@ async function persistirPlantilla(periodo,tipo,filas){
     calculo:f.calculo,
     valor:f.valor,
     base_codigo:f.base_codigo,
+    cantidad:f.cantidad??null,
   }));
   const{error}=await sb.from('conceptos_empleado').insert(filasInsert);
   if(error)throw error;
@@ -5287,6 +5292,10 @@ function _datosJsonPlantilla({periodoRecibo,tipo,fechaPago,emp,leg,tot,filas,res
     'Origen':'plantilla',
   };
   if(esLiqFinal&&leg?.fecha_baja)datos['Fecha Baja']=isoADMY(leg.fecha_baja);
+  // Cantidades (días) por código, para mostrarlas en el recibo
+  const cants={};
+  filas.forEach(f=>{if(f.cantidad!=null&&resueltos[f.codigo])cants[f.codigo]=(cants[f.codigo]||0)+Number(f.cantidad);});
+  if(Object.keys(cants).length)datos['Cantidades']=cants;
   // Conceptos: un mismo código repetido en la plantilla se suma
   filas.forEach(f=>{
     const imp=resueltos[f.codigo];
