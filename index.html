@@ -3569,6 +3569,7 @@ async function cargarEscalasMes(){
     return `<div><div style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em;margin-bottom:3px;">${label}</div>
       <div style="display:flex;align-items:center;gap:8px;">${inp(`guardarParametro('${clave}'`,q?.valor,120)}<span style="font-size:12px;">${_etiquetaVigencia(q,iso)}</span></div></div>`;
   };
+  _tasasAntiguedad=(antig||[]).map(a=>({desde:Number(a.desde_anios),hasta:Number(a.hasta_anios),pct:Number(a.porcentaje_por_anio)}));
   const txtAntig=(antig||[]).map(a=>`${Number(a.porcentaje_por_anio).toLocaleString('es-AR')} % por año (${a.hasta_anios>=99?`${a.desde_anios} o más`:`${a.desde_anios} a ${a.hasta_anios}`} años)`).join(' · ');
 
   cont.innerHTML=`<div class="card" style="padding:14px;margin-top:12px;">
@@ -3595,9 +3596,89 @@ async function cargarEscalasMes(){
       ${par('viatico_completa','Viático por día de concurrencia · jornada completa')}
       ${par('viatico_reducida','Viático por día de concurrencia · jornada reducida')}
     </div>
-    <div style="font-size:12px;color:var(--text3);margin-top:12px;"><strong>Antigüedad:</strong> ${txtAntig||'sin tasas cargadas'}.</div>
+    <div style="font-size:12px;color:var(--text3);margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span><strong>Antigüedad:</strong> ${txtAntig||'sin tasas cargadas'}.</span>
+      <button class="btn-sm btn-outline" style="padding:3px 8px;font-size:11px;" onclick="abrirEditorAntiguedad()">✏️ Editar tasas</button>
+    </div>
+    <div id="editor-antiguedad" style="display:none;margin-top:10px;padding:12px;border:1.5px solid var(--border);border-radius:var(--radius);"></div>
   </div>`;
   setPeriodo('escalas-periodo',_escalasMes);
+}
+
+// ─── TASAS DE ANTIGÜEDAD (antiguedad_convenio) ───
+// Tramos de años con su % por año. Hasta vacío = "o más" (se guarda como 99).
+let _tasasAntiguedad=[];
+function abrirEditorAntiguedad(){
+  const ed=document.getElementById('editor-antiguedad');
+  if(ed.style.display!=='none'){ed.style.display='none';return;}
+  ed.style.display='block';
+  renderEditorAntiguedad(_tasasAntiguedad.length?_tasasAntiguedad:[{desde:1,hasta:5,pct:0.2}]);
+}
+function renderEditorAntiguedad(tramos){
+  const st='padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:13px;width:90px;';
+  document.getElementById('editor-antiguedad').innerHTML=`
+    <div style="font-size:12px;color:var(--text2);margin-bottom:8px;">Antigüedad = básico × % por año × años. Los tramos tienen que ser seguidos, desde 1 año. Dejá "Hasta" vacío en el último para "o más". Rige para todas las liquidaciones que calcules desde que guardás.</div>
+    <table><thead><tr><th>Desde (años)</th><th>Hasta (años)</th><th>% por año</th><th></th></tr></thead><tbody id="tramos-antig">
+    ${tramos.map(t=>`<tr>
+      <td><input type="number" min="1" class="ta-desde" value="${t.desde}" style="${st}"></td>
+      <td><input type="number" min="1" class="ta-hasta" value="${t.hasta>=99?'':t.hasta}" placeholder="o más" style="${st}"></td>
+      <td><input type="number" min="0" step="0.01" class="ta-pct" value="${t.pct}" style="${st}"></td>
+      <td><button class="btn-sm btn-outline" onclick="this.closest('tr').remove()">✕</button></td>
+    </tr>`).join('')}
+    </tbody></table>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="btn-sm btn-outline" onclick="agregarTramoAntiguedad()">+ Agregar tramo</button>
+      <button class="btn-sm btn-gold" id="btn-guardar-antig" onclick="guardarTasasAntiguedad()">💾 Guardar tasas</button>
+    </div>
+    <div id="antig-hint" style="font-size:12px;color:var(--danger);margin-top:6px;"></div>`;
+}
+function _leerTramosAntiguedad(){
+  return[...document.querySelectorAll('#tramos-antig tr')].map(tr=>({
+    desde:parseInt(tr.querySelector('.ta-desde').value,10),
+    hasta:tr.querySelector('.ta-hasta').value===''?99:parseInt(tr.querySelector('.ta-hasta').value,10),
+    pct:parseFloat(tr.querySelector('.ta-pct').value),
+  }));
+}
+function agregarTramoAntiguedad(){
+  const t=_leerTramosAntiguedad();
+  const ult=t[t.length-1];
+  if(ult&&ult.hasta>=99)ult.hasta=ult.desde+4;
+  const desde=ult?ult.hasta+1:1;
+  t.push({desde,hasta:99,pct:ult?.pct??0});
+  renderEditorAntiguedad(t);
+}
+async function guardarTasasAntiguedad(){
+  const hint=document.getElementById('antig-hint');
+  const t=_leerTramosAntiguedad().sort((a,b)=>a.desde-b.desde);
+  hint.textContent='';
+  if(!t.length){hint.textContent='Cargá al menos un tramo.';return;}
+  for(let i=0;i<t.length;i++){
+    const x=t[i];
+    if(!(x.desde>=1)||!(x.hasta>=x.desde)||!(x.pct>=0)||isNaN(x.pct)){hint.textContent=`Revisá el tramo ${i+1}: desde, hasta y % tienen que ser válidos.`;return;}
+    if(i===0&&x.desde!==1){hint.textContent='El primer tramo tiene que empezar en 1 año.';return;}
+    if(i>0&&x.desde!==t[i-1].hasta+1){hint.textContent=`El tramo que empieza en ${x.desde} no sigue al anterior (que termina en ${t[i-1].hasta}).`;return;}
+    if(i<t.length-1&&x.hasta>=99){hint.textContent='Solo el último tramo puede quedar "o más".';return;}
+  }
+  if(t[t.length-1].hasta<99&&!confirm(`El último tramo termina en ${t[t.length-1].hasta} años: a partir de ahí no se pagaría antigüedad. ¿Guardar igual?`))return;
+  const btn=document.getElementById('btn-guardar-antig');
+  btn.disabled=true;btn.textContent='Guardando...';
+  try{
+    const{error:errDel}=await sb.from('antiguedad_convenio').delete().eq('convenio_id',_convenioSeleccionadoPanelId);
+    if(errDel)throw errDel;
+    const fila=x=>({convenio_id:_convenioSeleccionadoPanelId,desde_anios:x.desde,hasta_anios:x.hasta,porcentaje_por_anio:x.pct});
+    const{error}=await sb.from('antiguedad_convenio').insert(t.map(fila));
+    if(error){
+      // Si falla el alta, se restauran las tasas anteriores para no quedar sin antigüedad
+      if(_tasasAntiguedad.length)await sb.from('antiguedad_convenio').insert(_tasasAntiguedad.map(fila));
+      throw error;
+    }
+    showToast('✅ Tasas de antigüedad guardadas.');
+    await cargarEscalasMes();
+  }catch(err){
+    hint.textContent='No se pudo guardar: '+err.message;
+  }finally{
+    btn.disabled=false;btn.textContent='💾 Guardar tasas';
+  }
 }
 
 // Base OS automática de una categoría de jornada reducida: ingreso conformado
