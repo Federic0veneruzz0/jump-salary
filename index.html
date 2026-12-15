@@ -728,6 +728,20 @@ tr:last-child td{border-bottom:none;}
 </div>
 
 <!-- MODAL PLANTILLA DE LIQUIDACIÓN POR EMPLEADO -->
+<div class="modal-overlay" id="modal-planilla-sac" style="align-items:flex-start;padding:20px;overflow-y:auto;">
+  <div class="modal" style="max-width:1300px;width:100%;margin:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap;">
+      <div class="modal-title" id="planilla-sac-title">Planilla de aguinaldo</div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-sm btn-outline" onclick="descargarPlanillaSAC()">⬇️ Descargar Excel</button>
+        <button class="btn-sm btn-gold" id="btn-armar-sac" onclick="armarPlantillasSAC()">🧩 Armar plantillas SAC</button>
+        <button class="btn-sm btn-outline" onclick="cerrarModal('modal-planilla-sac')">✕ Cerrar</button>
+      </div>
+    </div>
+    <div id="planilla-sac-body"></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-importar-escalas" style="align-items:flex-start;padding:20px;overflow-y:auto;">
   <div class="modal" style="max-width:1000px;width:100%;margin:auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -4817,7 +4831,10 @@ async function cargarRecibosPreparacion(){
 
   let html=`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 8px;">
       <div style="font-size:13px;color:var(--text2);">${conPlantilla} de ${empleados.length} empleado(s) con plantilla para este período.</div>
-      ${conPlantilla?`<button class="btn-sm btn-gold" id="btn-generar-borradores" onclick="generarBorradoresLote()">🧾 Generar borradores de los seleccionados</button>`:''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn-sm btn-outline" onclick="abrirPlanillaSAC()">📊 Planilla de aguinaldo</button>
+        ${conPlantilla?`<button class="btn-sm btn-gold" id="btn-generar-borradores" onclick="generarBorradoresLote()">🧾 Generar borradores de los seleccionados</button>`:''}
+      </div>
     </div>
     <div class="card"><table><thead><tr>
       <th style="width:30px;">${conPlantilla?`<input type="checkbox" checked onchange="document.querySelectorAll('.chk-prep').forEach(c=>c.checked=this.checked)" title="Seleccionar todos">`:''}</th>
@@ -5365,6 +5382,225 @@ function _fechaFlexible(v){
   return null;
 }
 
+// ─── MOTOR: AGUINALDO (SAC) ───
+// 41 = 50 % de la mejor remuneración remunerativa liquidada en el semestre (suma de los
+// recibos del mes, sin SAC; rem − descuentos de haberes) × días trabajados ÷ 180.
+// Aportes 201 11 %, 202 3 %, 203 3 %, 206 2 % o 3 % según afiliación (no lleva 211/221).
+// Media jornada con OS del gremio: el 203 va sobre el 50 % de (básico + presentismo de la
+// categoría de jornada completa equivalente + AIS completa) del mes de la mejor remuneración.
+// Contexto compartido para calcular el SAC de uno o varios empleados (con caché de consultas)
+async function _contextoSAC(periodo,empleadoIds){
+  const mp=/^(\d{4})-(\d{2})$/.exec(periodo);
+  const y=+mp[1],mo=+mp[2],sem1=mo<=6;
+  const meses=(sem1?[1,2,3,4,5,6]:[7,8,9,10,11,12]).map(m=>`${y}-${String(m).padStart(2,'0')}`);
+  let q=sb.from('recibos').select('empleado_id,periodo,tipo,estado,datos_json').eq('empresa_id',empresaActivaId).in('periodo',meses.flatMap(periodoVariantes));
+  if(empleadoIds)q=q.in('empleado_id',empleadoIds);
+  const{data:recs,error}=await q;
+  if(error)throw error;
+  const{data:propios}=await sb.from('conceptos_empresa').select('codigo,nombre,tipo,calculo,porcentaje,base_codigo').eq('empresa_id',empresaActivaId);
+  const mapPropio={};propios?.forEach(c=>mapPropio[c.codigo]=c);
+  // Remuneración remunerativa por empleado y mes (sin SAC; rem − descuentos de haberes)
+  const remPorEmp={};
+  (recs||[]).filter(r=>!/sac|aguinaldo/i.test(r.tipo||'')&&!['revocado','rechazado'].includes(r.estado)).forEach(r=>{
+    const m=normPeriodo(r.periodo);
+    const rem=calcularTotalesConceptos(extraerConceptos(r.datos_json,mapPropio)).rem;
+    const pe=(remPorEmp[r.empleado_id]=remPorEmp[r.empleado_id]||{});
+    pe[m]=(pe[m]||0)+rem;
+  });
+  const memo={};
+  const una=async(k,fn)=>{if(!(k in memo))memo[k]=await fn();return memo[k];};
+  return{y,sem1,meses,remPorEmp,
+    conv:nombre=>una('c|'+nombre,async()=>(await sb.from('convenios_colectivos').select('id,obra_social_gremio').eq('nombre',nombre).limit(1).maybeSingle()).data),
+    cat:(convId,nombre)=>una(`k|${convId}|${nombre}`,async()=>(await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',convId).eq('nombre',nombre).limit(1).maybeSingle()).data),
+    escala:(catId,iso)=>una(`e|${catId}|${iso}`,async()=>(await sb.from('categoria_escalas').select('basico,presentismo').eq('categoria_id',catId).lte('periodo',iso).order('periodo',{ascending:false}).limit(1).maybeSingle()).data),
+    ais:(convId,iso)=>una(`a|${convId}|${iso}`,async()=>(await sb.from('parametros_convenio').select('valor').eq('convenio_id',convId).eq('clave','ais_completa').lte('periodo',iso).order('periodo',{ascending:false}).limit(1).maybeSingle()).data),
+  };
+}
+
+// Cálculo del SAC de un empleado. Devuelve null si no tiene recibos en el semestre.
+async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
+  const r2=v=>Math.round(v*100)/100;
+  const porMes=ctx.remPorEmp[empleadoId]||{};
+  const mesesCon=Object.keys(porMes);
+  if(!mesesCon.length)return null;
+  const mejorMes=[...mesesCon].sort((a,b)=>porMes[b]-porMes[a])[0];
+  const mejor=porMes[mejorMes];
+  const avisos=[];
+  const DIA=86400000,y=ctx.y,sem1=ctx.sem1;
+  const ini=new Date(Date.UTC(y,sem1?0:6,1,12)),fin=new Date(Date.UTC(y,sem1?6:12,0,12));
+  const ingreso=_fechaFlexible(fechaIngreso),baja=_fechaFlexible(leg?.fecha_baja);
+  const desde=ingreso&&ingreso>ini?ingreso:ini;
+  const hasta=baja&&baja<fin?baja:fin;
+  if(hasta<desde)return null;
+  const completo=desde.getTime()===ini.getTime()&&hasta.getTime()===fin.getTime();
+  const dias=completo?180:Math.min(180,Math.round((hasta-desde)/DIA)+1);
+  const factor=dias/180;
+  const faltan=ctx.meses.filter(m=>{
+    if(m in porMes)return false;
+    const d1=new Date(Date.UTC(+m.slice(0,4),+m.slice(5)-1,1,12)),d2=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0,12));
+    return d2>=desde&&d1<=hasta;
+  });
+  if(faltan.length)avisos.push(`faltan recibos de ${faltan.map(m=>_etiquetaMes(m+'-01')).join(', ')}`);
+  const sac=r2(mejor/2*factor);
+  let baseOS=null;
+  if(leg?.convenio&&leg?.categoria){
+    const conv=await ctx.conv(leg.convenio);
+    const cat=conv?await ctx.cat(conv.id,leg.categoria):null;
+    const media=leg.horas_mensuales!=null?leg.horas_mensuales<=120:/1\/2|media|reducida/i.test(cat?.nombre||'');
+    const osEmp=normalizarTexto(resolverNombreObraSocial(leg.obra_social||''));
+    const osGre=conv?.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
+    if(media&&osGre&&osEmp===osGre){
+      const iso=mejorMes+'-01';
+      const escEq=cat?.equivalente_completa_id?await ctx.escala(cat.equivalente_completa_id,iso):null;
+      const ais=await ctx.ais(conv.id,iso);
+      if(escEq?.basico!=null&&ais?.valor!=null)baseOS=r2((Number(escEq.basico)+Number(escEq.presentismo||0)+Number(ais.valor))/2*factor);
+      else avisos.push('falta el equivalente de jornada completa para la base de obra social');
+    }
+  }
+  return{porMes,mejorMes,mejor,dias,completo,factor,sac,baseOS,avisos,tasaSind:leg?.afiliado_sindicato?3:2};
+}
+
+function _filasSAC(res){
+  return[
+    {codigo:'41',calculo:'fijo',valor:res.sac,base_codigo:null,cantidad:res.completo?null:res.dias},
+    {codigo:'201',calculo:'pct',valor:11,base_codigo:null},
+    {codigo:'202',calculo:'pct',valor:3,base_codigo:null},
+    res.baseOS!=null?{codigo:'203',calculo:'pct',valor:3,base_codigo:'legajo_os',base_monto:res.baseOS}:{codigo:'203',calculo:'pct',valor:3,base_codigo:null},
+    {codigo:'206',calculo:'pct',valor:res.tasaSind,base_codigo:null},
+  ];
+}
+
+async function calcularSACPlantilla(){
+  const periodo=_leerPeriodoPlantilla();
+  const estado=document.getElementById('plantilla-estado');
+  if(!/^\d{4}-\d{2}$/.test(periodo)){alert('Elegí el período.');return;}
+  const btn=document.getElementById('btn-calcular-convenio');
+  btn.disabled=true;btn.textContent='Calculando...';
+  try{
+    const{data:emp}=await sb.from('empleados').select('fecha_ingreso').eq('id',_plantillaEmpleadoId).maybeSingle();
+    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
+    const ctx=await _contextoSAC(periodo,[_plantillaEmpleadoId]);
+    const res=await _calcularSACEmpleado(ctx,_plantillaEmpleadoId,emp?.fecha_ingreso,leg);
+    if(!res){alert(`No hay recibos de sueldo de ${ctx.sem1?'enero a junio':'julio a diciembre'} ${ctx.y} para este empleado, o no trabajó en el semestre.`);return;}
+    const calc=_filasSAC(res);
+    const delSAC=new Set(['41','42','201','202','203','206','211','221']);
+    const otras=leerFilasPlantillaUI().filter(f=>f.codigo&&!delSAC.has(String(f.codigo)));
+    _ultimoCalculoPlantilla={};calc.forEach(f=>{_ultimoCalculoPlantilla[f.codigo]=f;});
+    document.getElementById('plantilla-filas').innerHTML='';
+    ordenarFilasPorTipo([...calc,...otras]).forEach(f=>agregarFilaPlantilla(f));
+    const detalle=[
+      `mejor remuneración ${mon(res.mejor)} (${_etiquetaMes(res.mejorMes+'-01')})`,
+      res.completo?'semestre completo':`${res.dias} días ÷ 180`,
+      res.baseOS!=null?`obra social sobre 50 % de jornada completa ${mon(res.baseOS)}`:'',
+    ].filter(Boolean);
+    estado.innerHTML=`⚙️ Aguinaldo: ${detalle.join(' · ')}.${otras.length?` Se conservaron ${otras.length} concepto(s) cargados a mano.`:''}`
+      +(res.avisos.length?`<br><span style="color:var(--danger);">⚠️ ${res.avisos.join(' · ')}.</span>`:'')
+      +' Revisá y guardá o generá el recibo.';
+    verVistaPreviaPlantilla();
+  }catch(err){
+    console.error('Error calculando aguinaldo:',err);
+    alert('No se pudo calcular el aguinaldo: '+err.message);
+  }finally{
+    btn.disabled=false;btn.textContent='Calcular';
+  }
+}
+
+// ─── PLANILLA DE AGUINALDO (todos los empleados activos de la empresa) ───
+let _planillaSAC=null;
+async function abrirPlanillaSAC(){
+  const periodo=normPeriodo(document.getElementById('preparacion-periodo').value);
+  if(!/^\d{4}-\d{2}$/.test(periodo)){alert('Elegí el período.');return;}
+  abrirModal('modal-planilla-sac');
+  const cont=document.getElementById('planilla-sac-body');
+  cont.innerHTML='<div style="padding:20px;color:var(--text3);">Calculando…</div>';
+  try{
+    const{data:emps}=await sb.from('empleados').select('id,nombre,fecha_ingreso').eq('empresa_id',empresaActivaId).eq('activo',true).order('nombre');
+    const ids=(emps||[]).map(e=>e.id);
+    const{data:legs}=await sb.from('legajo_empleado').select('empleado_id,convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja').in('empleado_id',ids);
+    const legPor={};legs?.forEach(l=>legPor[l.empleado_id]=l);
+    const ctx=await _contextoSAC(periodo,ids);
+    const filas=[];
+    for(const e of emps||[]){
+      const res=await _calcularSACEmpleado(ctx,e.id,e.fecha_ingreso,legPor[e.id]);
+      filas.push({emp:e,res});
+    }
+    _planillaSAC={periodo,meses:ctx.meses,filas,sem:`${ctx.sem1?'1er':'2do'} semestre ${ctx.y}`};
+    renderPlanillaSAC();
+  }catch(err){
+    cont.innerHTML=`<div style="padding:20px;color:var(--danger);">No se pudo armar la planilla: ${err.message}</div>`;
+  }
+}
+
+function renderPlanillaSAC(){
+  const P=_planillaSAC,f=v=>v==null?'':formatearNumeroAR(v);
+  const mesCorto=m=>_etiquetaMes(m+'-01');
+  let tSac=0,tOS=0;
+  const filasHTML=P.filas.map(({emp,res})=>{
+    if(!res)return `<tr><td>${emp.nombre}</td>${P.meses.map(()=>'<td></td>').join('')}<td colspan="5" style="color:var(--text3);font-size:12px;">sin recibos en el semestre</td></tr>`;
+    tSac+=res.sac;tOS+=res.baseOS!=null?res.baseOS*0.03:res.sac*0.03;
+    return `<tr>
+      <td style="white-space:nowrap;">${emp.nombre}</td>
+      ${P.meses.map(m=>`<td style="text-align:right;${m===res.mejorMes?'font-weight:700;background:#FFF8E1;':''}">${f(res.porMes[m])}</td>`).join('')}
+      <td style="text-align:right;font-weight:600;">${f(res.mejor)}</td>
+      <td style="text-align:center;">${res.completo?'180':res.dias}</td>
+      <td style="text-align:right;font-weight:700;">${f(res.sac)}</td>
+      <td style="text-align:right;">${res.baseOS!=null?f(res.baseOS):''}</td>
+      <td style="text-align:right;">${f(Math.round((res.baseOS??res.sac)*3)/100)}</td>
+      <td style="font-size:11px;color:var(--danger);">${res.avisos.join(' · ')}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('planilla-sac-title').textContent=`Planilla de aguinaldo — ${P.sem}`;
+  document.getElementById('planilla-sac-body').innerHTML=`
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Remunerativo de cada mes según los recibos del sistema (en amarillo, el mejor). SAC = 50 % del mejor × días ÷ 180. "Base OS" solo para media jornada con la obra social del gremio (50 % de jornada completa × días ÷ 180).</div>
+    <div style="overflow-x:auto;"><table style="font-size:12px;"><thead><tr>
+      <th>Empleado</th>${P.meses.map(m=>`<th style="text-align:right;">${mesCorto(m)}</th>`).join('')}
+      <th style="text-align:right;">Mayor</th><th>Días</th><th style="text-align:right;">SAC</th><th style="text-align:right;">Base OS</th><th style="text-align:right;">Aporte OS 3 %</th><th>Avisos</th>
+    </tr></thead><tbody>${filasHTML}
+      <tr style="font-weight:700;border-top:2px solid var(--border);"><td>Total</td>${P.meses.map(()=>'<td></td>').join('')}<td></td><td></td><td style="text-align:right;">${f(Math.round(tSac*100)/100)}</td><td></td><td style="text-align:right;">${f(Math.round(tOS*100)/100)}</td><td></td></tr>
+    </tbody></table></div>`;
+}
+
+async function descargarPlanillaSAC(){
+  if(!_planillaSAC)return;
+  if(!window.XLSX){
+    await new Promise((ok,mal)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=()=>mal(new Error('no se pudo cargar el generador de Excel'));document.head.appendChild(sc);}).catch(e=>{alert(e.message);});
+    if(!window.XLSX)return;
+  }
+  const P=_planillaSAC;
+  const enc=['Empleado',...P.meses.map(m=>_etiquetaMes(m+'-01')),'Mayor','Mes mayor','Días','SAC','Base OS','Aporte OS 3%','Avisos'];
+  const filas=P.filas.map(({emp,res})=>res?[emp.nombre,...P.meses.map(m=>res.porMes[m]??null),res.mejor,_etiquetaMes(res.mejorMes+'-01'),res.completo?180:res.dias,res.sac,res.baseOS,Math.round((res.baseOS??res.sac)*3)/100,res.avisos.join(' · ')]:[emp.nombre,...P.meses.map(()=>null),null,'',null,null,null,null,'sin recibos en el semestre']);
+  const ws=XLSX.utils.aoa_to_sheet([enc,...filas]);
+  ws['!cols']=[{wch:34},...P.meses.map(()=>({wch:13})),{wch:13},{wch:10},{wch:6},{wch:13},{wch:13},{wch:12},{wch:40}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'Aguinaldo');
+  XLSX.writeFile(wb,`Aguinaldo ${P.sem}.xlsx`);
+}
+
+// Guarda la plantilla SAC de cada empleado de la planilla, lista para "Generar borradores"
+async function armarPlantillasSAC(){
+  if(!_planillaSAC)return;
+  const P=_planillaSAC;
+  const conRes=P.filas.filter(x=>x.res);
+  const{data:ya}=await sb.from('conceptos_empleado').select('empleado_id').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(P.periodo)).eq('tipo','SAC');
+  const conPlantilla=new Set((ya||[]).map(x=>x.empleado_id));
+  const pisa=conRes.filter(x=>conPlantilla.has(x.emp.id)).length;
+  if(!confirm(`Se arma la plantilla SAC de ${_etiquetaMes(P.periodo+'-01')} para ${conRes.length} empleado(s).`+(pisa?`\n${pisa} ya tenían plantilla SAC y se reemplaza.`:'')+`\n\nDespués generás los recibos desde "Generar borradores". ¿Seguir?`))return;
+  const btn=document.getElementById('btn-armar-sac');
+  btn.disabled=true;btn.textContent='Armando…';
+  const errores=[];
+  for(const{emp,res}of conRes){
+    try{
+      await sb.from('conceptos_empleado').delete().eq('empresa_id',empresaActivaId).eq('empleado_id',emp.id).in('periodo',periodoVariantes(P.periodo)).eq('tipo','SAC');
+      const{error}=await sb.from('conceptos_empleado').insert(_filasSAC(res).map(f=>({empresa_id:empresaActivaId,empleado_id:emp.id,periodo:P.periodo,tipo:'SAC',codigo:f.codigo,calculo:f.calculo,valor:f.valor,base_codigo:f.base_codigo,cantidad:f.cantidad??null,base_monto:f.base_monto??null})));
+      if(error)throw error;
+    }catch(err){errores.push(`${emp.nombre}: ${err.message}`);}
+  }
+  btn.disabled=false;btn.textContent='🧩 Armar plantillas SAC';
+  alert(`✅ Plantillas SAC armadas: ${conRes.length-errores.length}.`+(errores.length?`\n\n⚠️ Con error:\n${errores.join('\n')}`:''));
+  cerrarModal('modal-planilla-sac');
+  cargarRecibosPreparacion();
+}
+
 // ─── MOTOR: arma la plantilla de sueldo desde el convenio ───
 // Reglas: prorrateo de básico, presentismo, asignación no rem. y adicional de
 // integración social sobre 30 días; viático = valor diario × días de concurrencia
@@ -5389,6 +5625,7 @@ const CODIGOS_MOTOR={basico:'1',presentismo:'7',ais:'8',antiguedad:'3',plusCoord
   jubilacion:'201',ley19032:'202',obraSocial:'203',solidario:'206',aporteNR:'211'};
 
 async function calcularDesdeConvenio(){
+  if(/^\s*sac\s*$|aguinaldo/i.test(document.getElementById('plantilla-tipo').value))return calcularSACPlantilla();
   const periodo=_leerPeriodoPlantilla();
   const estado=document.getElementById('plantilla-estado');
   const mp=/^(\d{4})-(\d{2})$/.exec(periodo);
