@@ -3570,7 +3570,8 @@ async function cargarEscalasMes(){
       <td>${(()=>{
         const auto=_baseOSAuto(x);
         const manual=e?.base_os_completa!=null;
-        const opts=`<option value="">— sin equivalente —</option>`+_escalasCats.filter(c=>c.id!==x.id).map(c=>`<option value="${c.id}" ${c.id===x.equivalente_completa_id?'selected':''}>${c.nombre}</option>`).join('');
+        const eqSel=_equivalenteCompleta(x,_escalasCats);
+        const opts=`<option value="">— sin equivalente —</option>`+_escalasCats.filter(c=>c.id!==x.id).map(c=>`<option value="${c.id}" ${c.id===eqSel?'selected':''}>${c.nombre}${c.id===eqSel&&!x.equivalente_completa_id?' (por nombre)':''}</option>`).join('');
         return `${inp(`guardarEscala('${x.id}','base_os_completa'`,e?.base_os_completa)}
           ${auto!=null?`<div style="font-size:11px;margin-top:2px;color:${manual?'var(--text3)':'var(--navy2)'};font-weight:600;">${manual?'manual · auto sería ':'auto: '}${mon(auto)}</div>`:''}
           <select title="Categoría de jornada completa equivalente (para calcular la base OS automática)" onchange="guardarEquivalenteCompleta('${x.id}',this.value)" style="margin-top:3px;max-width:150px;padding:3px 4px;border:1px solid var(--border);border-radius:5px;font-size:11px;color:var(--text3);">${opts}</select>`;
@@ -3600,7 +3601,7 @@ async function cargarEscalasMes(){
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
       <button class="btn-sm btn-gold" onclick="abrirImportarEscalas()">📥 Importar escalas</button>
       ${hayHeredadas?`<button class="btn-sm btn-outline" onclick="copiarEscalasAlMes()">Crear ${_etiquetaMes(iso)} copiando los valores vigentes</button>`:''}
-      <button class="btn-sm btn-outline" onclick="aplicarEscalasComoVigentes()" title="Copia el básico y la base OS de este mes a los valores que hoy usan los legajos (tabla de arriba)">Usar este mes como valores vigentes de los legajos</button>
+      <button class="btn-sm btn-outline" onclick="aplicarEscalasComoVigentes()" title="Actualiza el sueldo básico del legajo de los empleados activos con el de este mes">Pasar básicos de este mes a los legajos</button>
     </div>
     <div style="border-top:1px solid var(--border);margin:14px 0 10px;"></div>
     <div style="font-weight:600;color:var(--navy2);font-size:13px;margin-bottom:8px;">Parámetros del convenio</div>
@@ -3698,8 +3699,9 @@ async function guardarTasasAntiguedad(){
 // Base OS automática de una categoría de jornada reducida: ingreso conformado
 // (básico + presentismo + asig. no rem.) de su equivalente de jornada completa + AIS completa.
 function _baseOSAuto(cat){
-  if(!cat?.equivalente_completa_id)return null;
-  const e=_escalasEfectivas[cat.equivalente_completa_id];
+  const eq=_equivalenteCompleta(cat,_escalasCats);
+  if(!eq)return null;
+  const e=_escalasEfectivas[eq];
   const ais=_paramsEfectivos?.ais_completa?.valor;
   if(e?.basico==null||ais==null)return null;
   return Number(e.basico)+Number(e.presentismo||0)+Number(e.asig_nr||0)+Number(ais);
@@ -3741,6 +3743,25 @@ async function guardarParametro(clave,valorStr){
   if(error){alert('No se pudo guardar el parámetro: '+error.message);await cargarEscalasMes();return;}
   showToast('✅ Parámetro guardado.');
   await cargarEscalasMes();
+}
+
+// Clave de una categoría para comparar nombres: "jornada reducida" = "1/2" = "media";
+// "jornada completa" = sin aclarar. Termina en |R (reducida) o |C (completa).
+function _claveCategoria(x){
+  let t=normalizarTexto(String(x||'')).replace(/\s+/g,' ').trim().replace(/["'°º]/g,' ').replace(/\b1\s*(ro|ra|er)?\b/g,'1');
+  const red=/(jornada\s+)?reducida|media(\s+jornada)?|1\/2/.test(t);
+  t=t.replace(/(jornada\s+)?(reducida|completa)|media(\s+jornada)?|1\/2|jornada|maestranza|u\s+of\.?\s+esp\.?/g,' ');
+  return t.replace(/[^a-z0-9]/g,'')+(red?'|R':'|C');
+}
+// Equivalente de jornada completa: el asociado a mano o, si no hay, el que coincide por nombre
+function _equivalenteCompleta(cat,cats){
+  if(!cat)return null;
+  if(cat.equivalente_completa_id)return cat.equivalente_completa_id;
+  const k=_claveCategoria(cat.nombre);
+  if(!k.endsWith('|R'))return null;
+  const buscada=k.slice(0,-2)+'|C';
+  const hit=(cats||[]).filter(c=>c.id!==cat.id&&_claveCategoria(c.nombre)===buscada);
+  return hit.length===1?hit[0].id:null;
 }
 
 // ─── IMPORTAR ESCALAS (bloque JSON armado desde el acuerdo salarial) ───
@@ -3787,13 +3808,7 @@ async function revisarImportEscalas(){
     const sinEsp=x=>n(x).replace(/[^a-z0-9\/]/g,'');
     hit=catsOrd.filter(c=>sinEsp(c.nombre)===sinEsp(nombre));
     if(hit.length===1)return hit[0].id;
-    // Sinónimos de jornada: "jornada reducida" = "1/2" = "media"; "jornada completa" = sin aclarar
-    const clave=x=>{
-      let t=n(x).replace(/["'°º]/g,' ').replace(/\b1\s*(ro|ra|er)?\b/g,'1');
-      const red=/(jornada\s+)?reducida|media(\s+jornada)?|1\/2/.test(t);
-      t=t.replace(/(jornada\s+)?(reducida|completa)|media(\s+jornada)?|1\/2|jornada|maestranza|u\s+of\.?\s+esp\.?/g,' ');
-      return t.replace(/[^a-z0-9]/g,'')+(red?'|R':'|C');
-    };
+    const clave=_claveCategoria;
     hit=catsOrd.filter(c=>clave(c.nombre)===clave(nombre));
     return hit.length===1?hit[0].id:'';
   };
@@ -3915,21 +3930,30 @@ async function copiarEscalasAlMes(){
   await cargarEscalasMes();
 }
 
+// Actualiza el sueldo básico del legajo de los empleados activos de cada categoría con el
+// básico de la escala del mes elegido (y deja la categoría sincronizada con ese valor).
+// El motor no lo necesita (calcula desde la escala), pero el legajo y la plantilla lo muestran.
 async function aplicarEscalasComoVigentes(){
   const iso=_mesISO();
-  const items=_escalasCats.map(x=>({cat:x,e:_escalasEfectivas[x.id]})).filter(i=>i.e);
+  const items=_escalasCats.map(x=>({cat:x,e:_escalasEfectivas[x.id]})).filter(i=>i.e?.basico!=null);
   if(!items.length){alert('No hay escalas cargadas para este mes.');return;}
-  if(!confirm(`Se van a copiar el básico (y la base de obra social, donde hay) de ${_etiquetaMes(iso)} a los valores vigentes que hoy usan los legajos (la tabla de arriba), en ${items.length} categoría(s).\n\nNo modifica ningún legajo ni recibo: para pasarlo a los legajos usás después el botón ↻ de cada fila.`))return;
-  let hechas=0;
+  const plan=[];
   for(const{cat,e}of items){
-    const cambios={sueldo_basico:Number(e.basico)};
-    if(e.base_os_completa!=null)cambios.base_os_completa=Number(e.base_os_completa);
-    const{error}=await sb.from('categorias_convenio').update(cambios).eq('id',cat.id);
-    if(error){alert(`No se pudo actualizar "${cat.nombre}": ${error.message}`);break;}
-    hechas++;
+    const activos=await _legajosActivosDeCategoria(_convenioSeleccionadoPanelNombre,cat.nombre);
+    if(!activos)return;
+    const difieren=activos.filter(l=>!_mismoMonto(l.sueldo_basico,e.basico));
+    plan.push({cat,basico:Number(e.basico),difieren});
   }
-  showToast(`✅ ${hechas} categoría(s) actualizadas.`);
-  await cargarListaCategoriasPanel();
+  const total=plan.reduce((n,p)=>n+p.difieren.length,0);
+  if(!total){alert(`Todos los legajos activos ya tienen el básico de ${_etiquetaMes(iso)}.`);return;}
+  const detalle=plan.filter(p=>p.difieren.length).map(p=>`• ${p.cat.nombre}: ${p.difieren.length} legajo(s) → ${mon(p.basico)}`).join('\n');
+  if(!confirm(`Se va a actualizar el sueldo básico de ${total} legajo(s) activo(s) con el de ${_etiquetaMes(iso)}:\n\n${detalle}\n\nSi alguno tiene un acuerdo particular, también se pisa. ¿Aplicar?`))return;
+  let n=0;
+  for(const p of plan){
+    await sb.from('categorias_convenio').update({sueldo_basico:p.basico}).eq('id',p.cat.id);
+    if(p.difieren.length)n+=await _aplicarBasicoALegajos(p.difieren.map(l=>l.empleado_id),p.basico);
+  }
+  showToast(`✅ Básico actualizado en ${n} legajo(s).`);
 }
 
 // ─── CATÁLOGO DE OBRAS SOCIALES ───
@@ -4011,7 +4035,6 @@ async function seleccionarConvenioEnPanel(id,nombre){
     </div>
     <div style="display:flex;gap:8px;">
       <input type="text" id="nueva-categoria-nombre" placeholder="Nombre de la categoría nueva" style="flex:1;padding:8px 12px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
-      <input type="text" inputmode="decimal" id="nueva-categoria-basico" placeholder="Básico (opcional)" style="width:160px;padding:8px 12px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;text-align:right;" onblur="onBlurMontoInput(this)">
       <button class="btn-sm btn-gold" onclick="agregarCategoriaDesdePanel()">+ Agregar</button>
     </div>`;
   cargarPageConvenios();
@@ -4046,18 +4069,10 @@ async function cargarListaCategoriasPanel(){
   if(!data?.length){lista.innerHTML=`<div class="empty"><div class="empty-icon">🏷️</div><div class="empty-title">Sin categorías todavía</div></div>`;return;}
   _categoriasPanelCache={};
   data.forEach(x=>{_categoriasPanelCache[x.id]={nombre:x.nombre,sueldo_basico:x.sueldo_basico!=null?Number(x.sueldo_basico):null,base_os:x.base_os_completa!=null?Number(x.base_os_completa):null};});
-  lista.innerHTML=`<div class="card"><table><thead><tr><th>Categoría</th><th>Básico</th><th title="Solo para categorías de media jornada: base de jornada completa sobre la que aporta obra social el empleado del gremio">Base OS jornada completa</th><th></th></tr></thead><tbody>${
-    data.map(c=>`<tr><td>${c.nombre}</td><td>
-      <input type="text" inputmode="decimal" value="${formatearNumeroAR(c.sueldo_basico)}" placeholder="—" style="width:130px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:13px;text-align:right;" onfocus="this.select()" onblur="onBlurMontoInput(this);actualizarBasicoCategoria('${c.id}',this.value)">
-    </td><td>
-      <div style="display:flex;gap:4px;align-items:center;">
-        <input type="text" inputmode="decimal" value="${formatearNumeroAR(c.base_os_completa)}" placeholder="—" style="width:130px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;font-size:13px;text-align:right;" onfocus="this.select()" onblur="onBlurMontoInput(this);actualizarBaseOSCategoria('${c.id}',this.value)">
-        <button class="btn-sm btn-outline" title="Aplicar esta base a los legajos activos del gremio de esta categoría" onclick="aplicarBaseOSALegajos('${c.id}')">↻</button>
-      </div>
-    </td><td style="text-align:right;white-space:nowrap;">
-      <button class="btn-sm btn-outline" title="Aplicar este básico a los legajos activos de la categoría" onclick="aplicarBasicoALegajos('${c.id}')">↻</button>
-      <button class="btn-sm btn-outline" onclick="editarCategoriaPanel('${c.id}','${c.nombre.replace(/'/g,"\\'")}')">✏️</button>
-      <button class="btn-sm btn-outline" onclick="eliminarCategoriaPanel('${c.id}','${c.nombre.replace(/'/g,"\\'")}')">🗑️</button>
+  lista.innerHTML=`<div class="card"><div style="font-size:12px;color:var(--text3);padding:8px 12px 0;">Los importes (básico, presentismo, base OS, etc.) se cargan por mes en <strong>Escalas por mes</strong>, más abajo.</div><table><thead><tr><th>Categoría</th><th></th></tr></thead><tbody>${
+    data.map(c=>`<tr><td>${c.nombre}</td><td style="text-align:right;white-space:nowrap;">
+      <button class="btn-sm btn-outline" title="Renombrar" onclick="editarCategoriaPanel('${c.id}','${c.nombre.replace(/'/g,"\\'")}')">✏️</button>
+      <button class="btn-sm btn-outline" title="Eliminar" onclick="eliminarCategoriaPanel('${c.id}','${c.nombre.replace(/'/g,"\\'")}')">🗑️</button>
     </td></tr>`).join('')
   }</tbody></table></div>`;
 }
@@ -4227,15 +4242,16 @@ async function agregarCategoriaDesdePanel(){
   const inputBasico=document.getElementById('nueva-categoria-basico');
   const nombre=input.value.trim();
   if(!nombre)return;
-  const basico=inputBasico.value?parsearNumeroAR(inputBasico.value):null;
+  const basico=inputBasico?.value?parsearNumeroAR(inputBasico.value):null;
   const{data:existentes}=await sb.from('categorias_convenio').select('id,nombre').eq('convenio_id',_convenioSeleccionadoPanelId);
   const duplicado=existentes?.find(c=>c.nombre.toLowerCase()===nombre.toLowerCase());
   if(duplicado){alert(`Ya existe la categoría "${duplicado.nombre}" en este convenio.`);input.value='';return;}
   const{error}=await sb.from('categorias_convenio').insert({convenio_id:_convenioSeleccionadoPanelId,nombre,sueldo_basico:basico});
   if(error){alert('No se pudo agregar: '+error.message);return;}
-  input.value='';inputBasico.value='';
-  showToast('✅ Categoría agregada.');
+  input.value='';if(inputBasico)inputBasico.value='';
+  showToast('✅ Categoría agregada. Cargale los importes en Escalas por mes.');
   cargarListaCategoriasPanel();
+  cargarEscalasMes();
 }
 
 async function editarCategoriaPanel(id,nombreActual){
@@ -5411,6 +5427,7 @@ async function _contextoSAC(periodo,empleadoIds){
   const una=async(k,fn)=>{if(!(k in memo))memo[k]=await fn();return memo[k];};
   return{y,sem1,meses,remPorEmp,
     conv:nombre=>una('c|'+nombre,async()=>(await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio').eq('nombre',nombre).limit(1).maybeSingle()).data),
+    catsConv:convId=>una('l|'+convId,async()=>(await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',convId)).data||[]),
     cat:(convId,nombre)=>una(`k|${convId}|${nombre}`,async()=>(await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',convId).eq('nombre',nombre).limit(1).maybeSingle()).data),
     escala:(catId,iso)=>una(`e|${catId}|${iso}`,async()=>(await sb.from('categoria_escalas').select('basico,presentismo').eq('categoria_id',catId).lte('periodo',iso).order('periodo',{ascending:false}).limit(1).maybeSingle()).data),
     ais:(convId,iso)=>una(`a|${convId}|${iso}`,async()=>(await sb.from('parametros_convenio').select('valor').eq('convenio_id',convId).eq('clave','ais_completa').lte('periodo',iso).order('periodo',{ascending:false}).limit(1).maybeSingle()).data),
@@ -5435,8 +5452,9 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
   const completo=desde.getTime()===ini.getTime()&&hasta.getTime()===fin.getTime();
   const dias=completo?180:Math.min(180,Math.round((hasta-desde)/DIA)+1);
   const factor=dias/180;
+  const hoyISO=_mesActualISO();
   const faltan=ctx.meses.filter(m=>{
-    if(m in porMes)return false;
+    if(m in porMes||m>=hoyISO)return false; // el mes en curso todavía puede no estar liquidado
     const d1=new Date(Date.UTC(+m.slice(0,4),+m.slice(5)-1,1,12)),d2=new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0,12));
     return d2>=desde&&d1<=hasta;
   });
@@ -5453,7 +5471,8 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
     // Fuera de convenio (sin categoría del convenio) no aplica.
     if(media&&cat&&!conv.fuera_de_convenio){
       const iso=mejorMes+'-01';
-      const escEq=cat?.equivalente_completa_id?await ctx.escala(cat.equivalente_completa_id,iso):null;
+      const eqId=_equivalenteCompleta(cat,await ctx.catsConv(conv.id));
+      const escEq=eqId?await ctx.escala(eqId,iso):null;
       const ais=await ctx.ais(conv.id,iso);
       if(escEq?.basico!=null&&ais?.valor!=null)baseOS=r2((Number(escEq.basico)+Number(escEq.presentismo||0)+Number(ais.valor))/2*factor);
       else avisos.push('falta el equivalente de jornada completa para la base de obra social');
@@ -5761,8 +5780,13 @@ async function calcularDesdeConvenio(){
       // (ingreso conformado de la categoría de jornada completa equivalente + AIS completa);
       // si no, la de la categoría; y como último recurso, la del legajo.
       let baseConvenio=esc?.base_os_completa!=null?Number(esc.base_os_completa):null;
-      if(baseConvenio==null&&cat.equivalente_completa_id){
-        const{data:escEq}=await sb.from('categoria_escalas').select('basico,presentismo,asig_nr').eq('categoria_id',cat.equivalente_completa_id)
+      let eqId=cat.equivalente_completa_id;
+      if(!eqId){
+        const{data:catsConv}=await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',conv.id);
+        eqId=_equivalenteCompleta(cat,catsConv);
+      }
+      if(baseConvenio==null&&eqId){
+        const{data:escEq}=await sb.from('categoria_escalas').select('basico,presentismo,asig_nr').eq('categoria_id',eqId)
           .lte('periodo',primeroISO).order('periodo',{ascending:false}).limit(1).maybeSingle();
         if(escEq?.basico!=null&&param.ais_completa!=null)
           baseConvenio=Number(escEq.basico)+Number(escEq.presentismo||0)+Number(escEq.asig_nr||0)+param.ais_completa;
