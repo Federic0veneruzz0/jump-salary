@@ -1181,7 +1181,7 @@ function clasificarConceptoPorRango(codigo){
 }
 
 const CONCEPTOS_DEFAULT = {
-  '1':{nombre:'Sueldo Basico',tipo:'rem'},'3':{nombre:'Antiguedad (%)',tipo:'rem'},
+  '1':{nombre:'Sueldo Basico',tipo:'rem'},'2':{nombre:'Horas Normales',tipo:'rem'},'3':{nombre:'Antiguedad (%)',tipo:'rem'},
   '4':{nombre:'Antiguedad (Importe)',tipo:'rem'},'5':{nombre:'Premio',tipo:'rem'},
   '6':{nombre:'Licencias',tipo:'rem'},'7':{nombre:'Otros Haberes Remunerativos',tipo:'rem'},
   '8':{nombre:'Otros Haberes Remunerativos',tipo:'rem'},'9':{nombre:'Asignacion Complementaria (s/sueldo)',tipo:'rem'},
@@ -2645,7 +2645,7 @@ function extraerConceptos(datos,mapPropio){
     const tipoPorRango=clasificarConceptoPorRango(k);
     const info=mapPropio[k]||conceptosMap[k]||(tipoPorRango?{nombre:'Concepto '+k,tipo:tipoPorRango}:{nombre:'Concepto '+k+' (código no identificado)',tipo:'desconocido'});
     const cant=datos?.Cantidades?.[k];
-    conceptos.push({cod:k,nombre:cant!=null?`${info.nombre} (${cant} día${Number(cant)===1?'':'s'})`:info.nombre,tipo:info.tipo,calculo:info.calculo,porcentaje:info.porcentaje,base_codigo:info.base_codigo,importe:val});
+    conceptos.push({cod:k,nombre:cant!=null?`${info.nombre} (${String(k)==='2'?`${cant} h`:`${cant} día${Number(cant)===1?'':'s'}`})`:info.nombre,tipo:info.tipo,calculo:info.calculo,porcentaje:info.porcentaje,base_codigo:info.base_codigo,importe:val});
   });
   return conceptos;
 }
@@ -5140,7 +5140,7 @@ function filaPlantillaHTML(f){
   const cant=f.cantidad!=null&&f.cantidad!==''?Number(f.cantidad):null;
   return `<tr data-cantidad="${cant??''}" data-base-monto="${f.base_monto??''}">
     <td style="padding:4px 6px;"><input type="text" class="pl-codigo" list="datalist-conceptos-nombres" placeholder="cód. o nombre" value="${f.codigo||''}" style="width:110px;padding:6px;border:1.5px solid var(--border);border-radius:6px;" oninput="onInputCodigoPlantilla(this)"></td>
-    <td style="padding:4px 6px;"><span class="pl-nombre-ref" style="color:var(--text3);font-size:12px;">${nombreRef}</span>${cant!=null?`<span class="pl-cant" style="font-size:12px;font-weight:600;color:var(--navy2);"> · ${cant} día(s)</span>`:''}</td>
+    <td style="padding:4px 6px;"><span class="pl-nombre-ref" style="color:var(--text3);font-size:12px;">${nombreRef}</span>${cant!=null?`<span class="pl-cant" style="font-size:12px;font-weight:600;color:var(--navy2);"> · ${cant} ${String(f.codigo)==='2'?'h':'día(s)'}</span>`:''}</td>
     <td style="padding:4px 6px;"><select class="pl-calculo" style="padding:6px;border:1.5px solid var(--border);border-radius:6px;">
       <option value="fijo" ${f.calculo==='fijo'?'selected':''}>Fijo</option>
       <option value="pct" ${f.calculo==='pct'?'selected':''}>%</option>
