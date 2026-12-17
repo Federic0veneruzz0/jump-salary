@@ -5460,9 +5460,10 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
   });
   if(faltan.length)avisos.push(`faltan recibos de ${faltan.map(m=>_etiquetaMes(m+'-01')).join(', ')}`);
   const sac=r2(mejor/2*factor);
-  let baseOS=null;
+  let baseOS=null,fueraConvenio=false;
   if(leg?.convenio&&leg?.categoria){
     const conv=await ctx.conv(leg.convenio);
+    fueraConvenio=!!conv?.fuera_de_convenio||_sinAportes(leg);
     const cat=conv?await ctx.cat(conv.id,leg.categoria):null;
     const media=leg.horas_mensuales!=null?leg.horas_mensuales<=120:/1\/2|media|reducida/i.test(cat?.nombre||'');
     const osEmp=normalizarTexto(resolverNombreObraSocial(leg.obra_social||''));
@@ -5478,16 +5479,20 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
       else avisos.push('falta el equivalente de jornada completa para la base de obra social');
     }
   }
-  return{porMes,mejorMes,mejor,dias,completo,factor,sac,baseOS,avisos,tasaSind:leg?.afiliado_sindicato?3:2};
+  return{porMes,mejorMes,mejor,dias,completo,factor,sac,baseOS,avisos,tasaSind:fueraConvenio?0:(leg?.afiliado_sindicato?3:2),sinAportes:_sinAportes(leg)};
 }
 
+// Modalidad 99 (directores, etc.): sin aportes personales; solo ART y seguro de vida
+function _sinAportes(leg){return String(leg?.cod_modalidad??'').trim().replace(/^0+/,'')==='99';}
+
 function _filasSAC(res){
+  if(res.sinAportes)return[{codigo:'41',calculo:'fijo',valor:res.sac,base_codigo:null,cantidad:res.completo?null:res.dias}];
   return[
     {codigo:'41',calculo:'fijo',valor:res.sac,base_codigo:null,cantidad:res.completo?null:res.dias},
     {codigo:'201',calculo:'pct',valor:11,base_codigo:null},
     {codigo:'202',calculo:'pct',valor:3,base_codigo:null},
     res.baseOS!=null?{codigo:'203',calculo:'pct',valor:3,base_codigo:'legajo_os',base_monto:res.baseOS}:{codigo:'203',calculo:'pct',valor:3,base_codigo:null},
-    {codigo:'206',calculo:'pct',valor:res.tasaSind,base_codigo:null},
+    ...(res.tasaSind?[{codigo:'206',calculo:'pct',valor:res.tasaSind,base_codigo:null}]:[]),
   ];
 }
 
@@ -5499,7 +5504,7 @@ async function calcularSACPlantilla(){
   btn.disabled=true;btn.textContent='Calculando...';
   try{
     const{data:emp}=await sb.from('empleados').select('fecha_ingreso').eq('id',_plantillaEmpleadoId).maybeSingle();
-    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
+    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja,cod_modalidad').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
     const ctx=await _contextoSAC(periodo,[_plantillaEmpleadoId]);
     const res=await _calcularSACEmpleado(ctx,_plantillaEmpleadoId,emp?.fecha_ingreso,leg);
     if(!res){alert(`No hay recibos de sueldo de ${ctx.sem1?'enero a junio':'julio a diciembre'} ${ctx.y} para este empleado, o no trabajó en el semestre.`);return;}
@@ -5527,7 +5532,7 @@ async function calcularSACPlantilla(){
 }
 
 // ─── PLANILLA DE AGUINALDO (todos los empleados activos de la empresa) ───
-let _planillaSAC=null;
+let _planillaSAC=null,_planillaSACConSOS=false;
 async function abrirPlanillaSAC(){
   const periodo=normPeriodo(document.getElementById('preparacion-periodo').value);
   if(!/^\d{4}-\d{2}$/.test(periodo)){alert('Elegí el período.');return;}
@@ -5537,14 +5542,21 @@ async function abrirPlanillaSAC(){
   try{
     const{data:emps}=await sb.from('empleados').select('id,nombre,fecha_ingreso').eq('empresa_id',empresaActivaId).eq('activo',true).order('nombre');
     const ids=(emps||[]).map(e=>e.id);
-    const{data:legs}=await sb.from('legajo_empleado').select('empleado_id,convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja').in('empleado_id',ids);
+    const{data:legs}=await sb.from('legajo_empleado').select('empleado_id,convenio,categoria,horas_mensuales,obra_social,afiliado_sindicato,fecha_baja,cod_modalidad').in('empleado_id',ids);
     const legPor={};legs?.forEach(l=>legPor[l.empleado_id]=l);
     const ctx=await _contextoSAC(periodo,ids);
+    const{data:recSac}=await sb.from('recibos').select('empleado_id,tipo,neto,datos_json').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(periodo)).in('empleado_id',ids);
+    const sacPor={};
+    (recSac||[]).filter(r=>/sac|aguinaldo/i.test(r.tipo||'')&&r.datos_json?.Origen!=='plantilla').forEach(r=>{
+      const d=r.datos_json||{};
+      sacPor[r.empleado_id]={sac:pc(d['41']??0)+pc(d['42']??0),neto:Number(r.neto)};
+    });
     const filas=[];
     for(const e of emps||[]){
       const res=await _calcularSACEmpleado(ctx,e.id,e.fecha_ingreso,legPor[e.id]);
-      filas.push({emp:e,res});
+      filas.push({emp:e,res,sos:sacPor[e.id]||null});
     }
+    _planillaSACConSOS=Object.keys(sacPor).length>0;
     _planillaSAC={periodo,meses:ctx.meses,filas,sem:`${ctx.sem1?'1er':'2do'} semestre ${ctx.y}`};
     renderPlanillaSAC();
   }catch(err){
@@ -5554,18 +5566,28 @@ async function abrirPlanillaSAC(){
 
 // Aporte de obra social del SAC separado: 3 % sobre el SAC y la diferencia por jornada completa
 function _aportesOSSAC(res){
+  if(res.sinAportes)return{normal:0,dif:0,total:0};
   const r2=v=>Math.round(v*100)/100;
   const normal=r2(res.sac*0.03);
   const dif=res.baseOS!=null?r2(Math.max(0,res.baseOS-res.sac)*0.03):0;
   return{normal,dif,total:r2(normal+dif)};
 }
 
+function _netoSAC(res){
+  if(res.sinAportes)return res.sac;
+  const r2=v=>Math.round(v*100)/100;
+  const ap=_aportesOSSAC(res);
+  return r2(res.sac-r2(res.sac*0.11)-r2(res.sac*0.03)-ap.total-r2(res.sac*res.tasaSind/100));
+}
+
 function renderPlanillaSAC(){
   const P=_planillaSAC,f=v=>v==null?'':formatearNumeroAR(v);
   const mesCorto=m=>_etiquetaMes(m+'-01');
   let tSac=0,tOS=0,tDif=0;
-  const filasHTML=P.filas.map(({emp,res})=>{
-    if(!res)return `<tr><td>${emp.nombre}</td>${P.meses.map(()=>'<td></td>').join('')}<td colspan="7" style="color:var(--text3);font-size:12px;">sin recibos en el semestre</td></tr>`;
+  const S=_planillaSACConSOS;
+  const difCell=(a,b)=>{if(a==null||b==null)return '<td></td>';const d=Math.round((b-a)*100)/100;return `<td style="text-align:right;${Math.abs(d)>=1?'background:#FDECEA;font-weight:600;':'color:var(--text3);'}">${Math.abs(d)<0.01?'=':f(d)}</td>`;};
+  const filasHTML=P.filas.map(({emp,res,sos})=>{
+    if(!res)return `<tr><td>${emp.nombre}</td>${P.meses.map(()=>'<td></td>').join('')}<td colspan="${S?13:7}" style="color:var(--text3);font-size:12px;">sin recibos en el semestre</td></tr>`;
     const ap=_aportesOSSAC(res);
     tSac+=res.sac;tOS+=ap.normal;tDif+=ap.dif;
     return `<tr>
@@ -5578,6 +5600,9 @@ function renderPlanillaSAC(){
       <td style="text-align:right;">${f(ap.normal)}</td>
       <td style="text-align:right;${ap.dif?'font-weight:600;color:var(--navy2);':''}">${ap.dif?f(ap.dif):''}</td>
       <td style="text-align:right;">${f(ap.total)}</td>
+      ${S?`<td style="text-align:right;">${f(_netoSAC(res))}</td>
+        <td style="text-align:right;">${sos?f(sos.sac):''}</td>${difCell(res.sac,sos?.sac)}
+        <td style="text-align:right;">${sos?f(sos.neto):''}</td>${difCell(_netoSAC(res),sos?.neto)}`:''}
       <td style="font-size:11px;color:var(--danger);">${res.avisos.join(' · ')}</td>
     </tr>`;
   }).join('');
@@ -5586,9 +5611,9 @@ function renderPlanillaSAC(){
     <div style="font-size:12px;color:var(--text3);margin-bottom:8px;">Remunerativo de cada mes según los recibos del sistema (en amarillo, el mejor). SAC = 50 % del mejor × días ÷ 180. "Base OS JC" solo para media jornada en convenio (art. 92 ter): 50 % de jornada completa × días ÷ 180. "Dif. JC" = 3 % de (Base OS JC − SAC).</div>
     <div style="overflow-x:auto;"><table style="font-size:12px;"><thead><tr>
       <th>Empleado</th>${P.meses.map(m=>`<th style="text-align:right;">${mesCorto(m)}</th>`).join('')}
-      <th style="text-align:right;">Mayor</th><th>Días</th><th style="text-align:right;">SAC</th><th style="text-align:right;">Base OS JC</th><th style="text-align:right;">Aporte OS 3 %</th><th style="text-align:right;">Dif. JC 3 %</th><th style="text-align:right;">Total OS</th><th>Avisos</th>
+      <th style="text-align:right;">Mayor</th><th>Días</th><th style="text-align:right;">SAC</th><th style="text-align:right;">Base OS JC</th><th style="text-align:right;">Aporte OS 3 %</th><th style="text-align:right;">Dif. JC 3 %</th><th style="text-align:right;">Total OS</th>${S?'<th style="text-align:right;">Neto Jump</th><th style="text-align:right;">SAC SOS</th><th style="text-align:right;">Dif. SAC</th><th style="text-align:right;">Neto SOS</th><th style="text-align:right;">Dif. neto</th>':''}<th>Avisos</th>
     </tr></thead><tbody>${filasHTML}
-      <tr style="font-weight:700;border-top:2px solid var(--border);"><td>Total</td>${P.meses.map(()=>'<td></td>').join('')}<td></td><td></td><td style="text-align:right;">${f(Math.round(tSac*100)/100)}</td><td></td><td style="text-align:right;">${f(Math.round(tOS*100)/100)}</td><td style="text-align:right;">${f(Math.round(tDif*100)/100)}</td><td style="text-align:right;">${f(Math.round((tOS+tDif)*100)/100)}</td><td></td></tr>
+      <tr style="font-weight:700;border-top:2px solid var(--border);"><td>Total</td>${P.meses.map(()=>'<td></td>').join('')}<td></td><td></td><td style="text-align:right;">${f(Math.round(tSac*100)/100)}</td><td></td><td style="text-align:right;">${f(Math.round(tOS*100)/100)}</td><td style="text-align:right;">${f(Math.round(tDif*100)/100)}</td><td style="text-align:right;">${f(Math.round((tOS+tDif)*100)/100)}</td>${S?'<td></td><td></td><td></td><td></td><td></td>':''}<td></td></tr>
     </tbody></table></div>`;
 }
 
@@ -5599,11 +5624,14 @@ async function descargarPlanillaSAC(){
     if(!window.XLSX)return;
   }
   const P=_planillaSAC;
-  const enc=['Empleado',...P.meses.map(m=>_etiquetaMes(m+'-01')),'Mayor','Mes mayor','Días','SAC','Base OS JC','Aporte OS 3%','Dif. JC 3%','Total OS','Avisos'];
-  const filas=P.filas.map(({emp,res})=>{
-    if(!res)return[emp.nombre,...P.meses.map(()=>null),null,'',null,null,null,null,null,null,'sin recibos en el semestre'];
-    const ap=_aportesOSSAC(res);
-    return[emp.nombre,...P.meses.map(m=>res.porMes[m]??null),res.mejor,_etiquetaMes(res.mejorMes+'-01'),res.completo?180:res.dias,res.sac,res.baseOS,ap.normal,ap.dif||null,ap.total,res.avisos.join(' · ')];
+  const S=_planillaSACConSOS;
+  const enc=['Empleado',...P.meses.map(m=>_etiquetaMes(m+'-01')),'Mayor','Mes mayor','Días','SAC','Base OS JC','Aporte OS 3%','Dif. JC 3%','Total OS',...(S?['Neto Jump','SAC SOS','Dif. SAC','Neto SOS','Dif. neto']:[]),'Avisos'];
+  const r2=v=>Math.round(v*100)/100;
+  const filas=P.filas.map(({emp,res,sos})=>{
+    if(!res)return[emp.nombre,...P.meses.map(()=>null),null,'',null,null,null,null,null,null,...(S?[null,null,null,null,null]:[]),'sin recibos en el semestre'];
+    const ap=_aportesOSSAC(res),nj=_netoSAC(res);
+    return[emp.nombre,...P.meses.map(m=>res.porMes[m]??null),res.mejor,_etiquetaMes(res.mejorMes+'-01'),res.completo?180:res.dias,res.sac,res.baseOS,ap.normal,ap.dif||null,ap.total,
+      ...(S?[nj,sos?.sac??null,sos?r2(sos.sac-res.sac):null,sos?.neto??null,sos?r2(sos.neto-nj):null]:[]),res.avisos.join(' · ')];
   });
   const ws=XLSX.utils.aoa_to_sheet([enc,...filas]);
   ws['!cols']=[{wch:34},...P.meses.map(()=>({wch:13})),{wch:13},{wch:10},{wch:6},{wch:13},{wch:13},{wch:12},{wch:12},{wch:12},{wch:40}];
@@ -5676,7 +5704,7 @@ async function calcularDesdeConvenio(){
   try{
     const avisos=[];
     const{data:emp}=await sb.from('empleados').select('fecha_ingreso').eq('id',_plantillaEmpleadoId).maybeSingle();
-    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,base_obra_social,obra_social,afiliado_sindicato,fecha_baja,sueldo_basico').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
+    const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,base_obra_social,obra_social,afiliado_sindicato,fecha_baja,sueldo_basico,cod_modalidad').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
     if(!leg?.convenio||!leg?.categoria){alert('El legajo no tiene convenio y categoría cargados.');return;}
     const{data:conv}=await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio').eq('nombre',leg.convenio).limit(1).maybeSingle();
     if(!conv){alert(`No encontré el convenio "${leg.convenio}".`);return;}
@@ -5764,6 +5792,10 @@ async function calcularDesdeConvenio(){
     if(viat!=null)fijo(CODIGOS_MOTOR.viatico,viat*diasViatico);else avisos.push('sin valor de viático');
 
     const pct=(codigo,valor,base)=>calc.push({codigo,calculo:'pct',valor,base_codigo:base||null});
+    const sinAportes=_sinAportes(leg);
+    let baseOS=null;
+    if(sinAportes)avisos.push('modalidad 99: sin aportes personales (solo ART y seguro de vida)');
+    if(!sinAportes){
     pct(CODIGOS_MOTOR.jubilacion,11);
     pct(CODIGOS_MOTOR.ley19032,3);
     // Obra social: media jornada con la obra social del gremio aporta sobre la base de
@@ -5774,7 +5806,6 @@ async function calcularDesdeConvenio(){
     // Art. 92 ter inc. 4 LCT: a tiempo parcial, la obra social se calcula como la de un
     // trabajador de tiempo completo de su categoría, cualquiera sea la obra social elegida.
     const reglaOS=media&&!conv.fuera_de_convenio;
-    let baseOS=null;
     if(reglaOS){
       // Base del mes: la cargada a mano en la escala; si no, la automática
       // (ingreso conformado de la categoría de jornada completa equivalente + AIS completa);
@@ -5809,6 +5840,7 @@ async function calcularDesdeConvenio(){
     if(asigNR)pct(CODIGOS_MOTOR.aporteNR,tasaSind,CODIGOS_MOTOR.asigNR);
     // Obra social del gremio: aporta además el 3 % sobre la asignación no remunerativa (221)
     if(asigNR&&tieneOSGremio)pct(CODIGOS_MOTOR.osNR,3,CODIGOS_MOTOR.asigNR);
+    }
 
     // Mezcla: reemplaza los códigos del motor y conserva el resto de la grilla
     _ultimoCalculoPlantilla={};
