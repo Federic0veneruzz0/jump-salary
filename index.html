@@ -340,6 +340,19 @@ tr:last-child td{border-bottom:none;}
           <div style="border-bottom:1px solid var(--border);margin:10px 0 14px;"></div>
           <div id="tabla-empresas"><div class="loading">Cargando...</div></div>
         </div>
+        <div class="card" id="card-usuarios-estudio" style="margin-top:16px;">
+          <div class="card-title" style="border-bottom:none;margin-bottom:0;padding-bottom:0;">
+            <span>Usuarios del estudio</span>
+          </div>
+          <div style="font-size:12px;color:var(--text3);margin:4px 0 0;">Contadores con acceso a todos los clientes del estudio: ven y liquidan recibos, los aprueban y los envían. Entran con su CUIT/CUIL y la primera vez definen su mail y contraseña.</div>
+          <div style="border-bottom:1px solid var(--border);margin:10px 0 14px;"></div>
+          <div id="tabla-usuarios-estudio"><div class="loading">Cargando...</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+            <input type="text" id="nu-cuit" inputmode="numeric" placeholder="CUIT/CUIL (11 dígitos)" style="width:190px;padding:8px 12px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+            <input type="text" id="nu-nombre" placeholder="Nombre y apellido" style="flex:1;min-width:180px;padding:8px 12px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+            <button class="btn-sm btn-gold" onclick="agregarUsuarioEstudio()">+ Agregar contador</button>
+          </div>
+        </div>
         <div class="card" id="card-empresas-baja" style="display:none;margin-top:16px;">
           <div class="card-title" style="border-bottom:none;margin-bottom:0;padding-bottom:0;">
             <span>Clientes dados de baja</span>
@@ -1947,6 +1960,7 @@ async function cargarDashboardContador(){
   document.getElementById('st-pendientes').textContent=idsPublicados.length-firmadosSet.size;
 
   await cargarEmpresasDeBaja();
+  cargarUsuariosEstudio();
 
   if(!empresas?.length){
     document.getElementById('tabla-empresas').innerHTML=`<div class="empty"><div class="empty-icon">🏢</div><div class="empty-title">Sin empresas todavía</div><div class="empty-sub">Hacé clic en "+ Nuevo cliente" para agregar el primero.</div></div>`;
@@ -1963,6 +1977,43 @@ async function cargarDashboardContador(){
 }
 
 // Lista de clientes dados de baja (empresas.activa = false) del estudio.
+// ─── USUARIOS DEL ESTUDIO (otros contadores, p. ej. un socio) ───
+async function cargarUsuariosEstudio(){
+  const cont=document.getElementById('tabla-usuarios-estudio');
+  if(!cont||!currentUser?.estudio_id)return;
+  const{data,error}=await sb.from('usuarios').select('id,nombre,cuit_cuil,email,primer_acceso').eq('tipo','contador').eq('estudio_id',currentUser.estudio_id).order('nombre');
+  if(error){cont.innerHTML=`<div style="font-size:12px;color:var(--danger);">No se pudieron leer los usuarios: ${error.message}</div>`;return;}
+  cont.innerHTML=`<table><thead><tr><th>Nombre</th><th>CUIT/CUIL</th><th>Estado</th><th></th></tr></thead><tbody>${(data||[]).map(u=>`<tr>
+    <td>${u.nombre||''}${u.id===currentUser.id?' <span style="color:var(--text3);font-size:12px;">(vos)</span>':''}</td>
+    <td>${u.cuit_cuil||''}</td>
+    <td style="font-size:12px;">${u.primer_acceso?'<span style="color:var(--gold-dark,#B7791F);">Pendiente de primer ingreso</span>':`Activo${u.email?' · '+u.email:''}`}</td>
+    <td style="text-align:right;">${u.id===currentUser.id?'':`<button class="btn-sm btn-outline" title="Quitar acceso" onclick="quitarUsuarioEstudio('${u.id}','${(u.nombre||'').replace(/'/g,"\\'")}')">🗑️</button>`}</td>
+  </tr>`).join('')}</tbody></table>`;
+}
+
+async function agregarUsuarioEstudio(){
+  const cuit=nc(document.getElementById('nu-cuit').value);
+  const nombre=document.getElementById('nu-nombre').value.trim();
+  if(cuit.length!==11){alert('El CUIT/CUIL tiene que tener 11 dígitos.');return;}
+  if(!nombre){alert('Escribí el nombre.');return;}
+  const{data:existe}=await sb.from('usuarios').select('id,tipo').eq('cuit_cuil',cuit).maybeSingle();
+  if(existe){alert(`Ya existe un usuario con ese CUIT/CUIL (${existe.tipo}). El ingreso es único por CUIT/CUIL.`);return;}
+  if(!confirm(`${nombre} va a tener acceso a TODOS los clientes del estudio: ver, liquidar, aprobar y enviar recibos.\n\n¿Crear el usuario?`))return;
+  const{error}=await sb.from('usuarios').insert({tipo:'contador',estudio_id:currentUser.estudio_id,cuit_cuil:cuit,nombre,primer_acceso:true,es_admin:false});
+  if(error){alert('No se pudo crear el usuario: '+error.message+(/row-level security|policy/i.test(error.message)?'\n\nFalta el permiso (RLS) para crear contadores del estudio.':''));return;}
+  document.getElementById('nu-cuit').value='';document.getElementById('nu-nombre').value='';
+  showToast(`✅ Usuario creado. ${nombre} entra con su CUIT/CUIL y define su mail y contraseña.`);
+  cargarUsuariosEstudio();
+}
+
+async function quitarUsuarioEstudio(id,nombre){
+  if(!confirm(`¿Quitarle el acceso a ${nombre}? No se borra nada de lo que haya hecho.`))return;
+  const{data,error}=await sb.from('usuarios').delete().eq('id',id).eq('tipo','contador').eq('estudio_id',currentUser.estudio_id).select('id');
+  if(error||!data?.length){alert('No se pudo quitar el acceso'+(error?': '+error.message:' (sin permiso).'));return;}
+  showToast('✅ Acceso quitado.');
+  cargarUsuariosEstudio();
+}
+
 async function cargarEmpresasDeBaja(){
   const card=document.getElementById('card-empresas-baja');
   const cont=document.getElementById('tabla-empresas-baja');
@@ -2686,8 +2737,13 @@ async function verRecibo(reciboId,reciboEnMemoria){
   const rowsConc=conceptos.map(c=>{
     const etiquetaCalculo=c.calculo==='pct'?(c.porcentaje!=null?c.porcentaje+'%':'Porcentaje'):c.calculo==='fijo'?'Monto fijo':'—';
     const conceptoBase=c.base_codigo?conceptos.find(x=>x.cod===c.base_codigo):null;
-    const baseUsada=conceptoBase?conceptoBase.importe:remBase;
-    const baseTexto=c.calculo==='pct'?(conceptoBase?`${mon(baseUsada)} (s/ conc. ${c.base_codigo})`:mon(baseUsada)):'—';
+    let baseUsada=conceptoBase?conceptoBase.importe:remBase;
+    // Si el importe no sale de esa base (p. ej. obra social sobre la jornada completa), mostramos la base real
+    const pctN=parseFloat(c.porcentaje);
+    const baseReal=pctN>0?Math.round(c.importe*100/pctN*100)/100:null;
+    const baseDistinta=c.calculo==='pct'&&baseReal!=null&&Math.abs(baseReal-baseUsada)>1;
+    if(baseDistinta)baseUsada=baseReal;
+    const baseTexto=c.calculo==='pct'?(baseDistinta?`${mon(baseUsada)}${['203','221'].includes(String(c.cod))?' (base JC)':''}`:conceptoBase?`${mon(baseUsada)} (s/ conc. ${c.base_codigo})`:mon(baseUsada)):'—';
     return `
     <div style="display:grid;grid-template-columns:1fr 100px 150px 110px;padding:5px 12px;font-size:12px;border-bottom:0.5px solid var(--border);">
       <span><span style="color:var(--text3);font-size:11px;margin-right:3px;">${c.cod}.</span>${c.nombre}</span>
@@ -3265,8 +3321,13 @@ function dibujarReciboPDF(pdf,datosRecibo){
   const conceptoRows=conceptos.map(c=>{
     const etiquetaCalculo=c.calculo==='pct'?(c.porcentaje!=null?c.porcentaje+'%':'Porcentaje'):c.calculo==='fijo'?'Monto fijo':'—';
     const conceptoBase=c.base_codigo?conceptos.find(x=>x.cod===c.base_codigo):null;
-    const baseUsada=conceptoBase?conceptoBase.importe:remBase;
-    const baseTexto=c.calculo==='pct'?(conceptoBase?`${mon(baseUsada)} (s/ conc. ${c.base_codigo})`:mon(baseUsada)):'—';
+    let baseUsada=conceptoBase?conceptoBase.importe:remBase;
+    // Si el importe no sale de esa base (p. ej. obra social sobre la jornada completa), mostramos la base real
+    const pctN=parseFloat(c.porcentaje);
+    const baseReal=pctN>0?Math.round(c.importe*100/pctN*100)/100:null;
+    const baseDistinta=c.calculo==='pct'&&baseReal!=null&&Math.abs(baseReal-baseUsada)>1;
+    if(baseDistinta)baseUsada=baseReal;
+    const baseTexto=c.calculo==='pct'?(baseDistinta?`${mon(baseUsada)}${['203','221'].includes(String(c.cod))?' (base JC)':''}`:conceptoBase?`${mon(baseUsada)} (s/ conc. ${c.base_codigo})`:mon(baseUsada)):'—';
     conceptoTipos.push(c.tipo);
     return[`${c.cod}. ${c.nombre}`,etiquetaCalculo,baseTexto,mon(c.importe)];
   });
