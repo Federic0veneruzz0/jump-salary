@@ -816,6 +816,10 @@ tr:last-child td{border-bottom:none;}
           <label>Faltas justificadas (días)</label>
           <input type="number" min="0" id="calc-faltas-just" value="0" style="width:110px;padding:7px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
         </div>
+        <div class="field" style="margin-bottom:0;">
+          <label>Horas del mes <span style="font-weight:400;text-transform:none;">(por hora)</span></label>
+          <input type="number" min="0" step="0.5" id="calc-horas" placeholder="del legajo" style="width:110px;padding:7px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+        </div>
         <label style="display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:normal;font-weight:400;font-size:13px;color:var(--text);cursor:pointer;margin-bottom:8px;">
           <input type="checkbox" id="calc-pierde-presentismo" style="width:15px;height:15px;margin:0;"> Pierde todo el presentismo (manual)
         </label>
@@ -5500,7 +5504,7 @@ async function _contextoSAC(periodo,empleadoIds){
   const memo={};
   const una=async(k,fn)=>{if(!(k in memo))memo[k]=await fn();return memo[k];};
   return{y,sem1,meses,remPorEmp,embargoPorEmp,
-    conv:nombre=>una('c|'+nombre,async()=>(await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio').eq('nombre',nombre).limit(1).maybeSingle()).data),
+    conv:nombre=>una('c|'+nombre,async()=>(await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio,motor').eq('nombre',nombre).limit(1).maybeSingle()).data),
     catsConv:convId=>una('l|'+convId,async()=>(await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',convId)).data||[]),
     cat:(convId,nombre)=>una(`k|${convId}|${nombre}`,async()=>(await sb.from('categorias_convenio').select('id,nombre,equivalente_completa_id').eq('convenio_id',convId).eq('nombre',nombre).limit(1).maybeSingle()).data),
     escala:(catId,iso)=>una(`e|${catId}|${iso}`,async()=>(await sb.from('categoria_escalas').select('basico,presentismo').eq('categoria_id',catId).lte('periodo',iso).order('periodo',{ascending:false}).limit(1).maybeSingle()).data),
@@ -5534,9 +5538,10 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
   });
   if(faltan.length)avisos.push(`faltan recibos de ${faltan.map(m=>_etiquetaMes(m+'-01')).join(', ')}`);
   const sac=r2(mejor/2*factor);
-  let baseOS=null,fueraConvenio=false;
+  let baseOS=null,fueraConvenio=false,motorConv=null;
   if(leg?.convenio&&leg?.categoria){
     const conv=await ctx.conv(leg.convenio);
+    motorConv=conv?.motor||null;
     fueraConvenio=!!conv?.fuera_de_convenio||_sinAportes(leg);
     const cat=conv?await ctx.cat(conv.id,leg.categoria):null;
     const media=leg.horas_mensuales!=null?leg.horas_mensuales<=120:/1\/2|media|reducida/i.test(cat?.nombre||'');
@@ -5544,7 +5549,17 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
     const osGre=conv?.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
     // Art. 92 ter LCT: toda media jornada dentro de convenio, cualquiera sea la obra social.
     // Fuera de convenio (sin categoría del convenio) no aplica.
-    if(media&&cat&&!conv.fuera_de_convenio&&!leg.pluriempleo){
+    if(conv?.motor==='utedyc'){
+      const hl=leg.horas_mensuales!=null?Number(leg.horas_mensuales):null;
+      if(cat&&hl!=null&&hl<176*2/3&&!conv.fuera_de_convenio&&!leg.pluriempleo){
+        const e=await ctx.escala(cat.id,mejorMes+'-01');
+        if(e?.basico!=null){
+          const b=Number(e.basico);
+          const jc=b<50000?b*176:b;
+          baseOS=r2(jc*1.10/2*factor);
+        }
+      }
+    } else if(media&&cat&&!conv.fuera_de_convenio&&!leg.pluriempleo){
       const iso=mejorMes+'-01';
       const eqId=_equivalenteCompleta(cat,await ctx.catsConv(conv.id));
       const escEq=eqId?await ctx.escala(eqId,iso):null;
@@ -5553,7 +5568,7 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
       else avisos.push('falta el equivalente de jornada completa para la base de obra social');
     }
   }
-  return{porMes,mejorMes,mejor,dias,completo,factor,sac,baseOS,avisos,tasaSind:fueraConvenio?0:(leg?.afiliado_sindicato?3:2),sinAportes:_sinAportes(leg),embargoPct:ctx.embargoPorEmp[empleadoId]?.pct||0};
+  return{porMes,mejorMes,mejor,dias,completo,factor,sac,baseOS,avisos,tasaSind:fueraConvenio?0:(leg?.afiliado_sindicato?(motorConv==='utedyc'?2.5:3):2),sinAportes:_sinAportes(leg),embargoPct:ctx.embargoPorEmp[empleadoId]?.pct||0};
 }
 
 // Modalidad 99 (directores, etc.): sin aportes personales; solo ART y seguro de vida
@@ -5766,6 +5781,99 @@ const CODIGOS_MOTOR={basico:'1',presentismo:'7',ais:'8',antiguedad:'3',plusCoord
   descDias:'103',descPresentismo:'105',descAIS:'111',asigNR:'416',viatico:'415',
   jubilacion:'201',ley19032:'202',obraSocial:'203',solidario:'206',aporteNR:'211'};
 
+// ─── MOTOR UTEDYC (CCT 738/16 · Cámara Argentina de Gimnasios) ───
+// Mensualizados: 1 básico (× días/30) y 103 por faltas injustificadas.
+// Por hora (Grupo 2, o jornada menor a 176 h): 2 horas normales × valor hora
+// (Grupo 2: valor hora de la escala; resto: básico ÷ 176, redondeado a 2 decimales).
+// 3 antigüedad = 1 % × años (art. 12 a) sobre 1 o 2. 5 premio/presentismo 10 % (art. 12 b),
+// se pierde con faltas injustificadas o tardanzas (las justificadas no lo afectan).
+// Aportes 11/3/3; obra social a tiempo parcial sobre la jornada completa (art. 27 y 92 ter LCT)
+// salvo pluriempleo/unificación; sindicato 2 % solidario (art. 24) o 2,5 % cuota afiliado (art. 23).
+async function _motorUtedyc({periodo,mp,emp,leg,conv,cat,esc,tasas,faltasInj,pierdePres,avisos}){
+  const estado=document.getElementById('plantilla-estado');
+  const r2=v=>Math.round(v*100)/100;
+  if(esc?.basico==null){alert(`No hay escala de "${cat.nombre}" para este período. Cargala en Escalas por mes.`);return;}
+  if(esc.periodo.slice(0,7)!==periodo)avisos.push(`escala vigente desde ${_etiquetaMes(esc.periodo)}`);
+  const basico=Number(esc.basico);
+  const esGrupo2=basico<50000; // la escala del Grupo 2 es valor hora
+  const y=+mp[1],mo=+mp[2],DIA=86400000;
+  const primero=new Date(Date.UTC(y,mo-1,1,12)),ultimo=new Date(Date.UTC(y,mo,0,12));
+  const ingreso=_fechaFlexible(emp?.fecha_ingreso),baja=_fechaFlexible(leg.fecha_baja);
+  if(ingreso&&ingreso>ultimo){alert('El empleado ingresa después de este período.');return;}
+  if(baja&&baja<primero){alert('El empleado tiene fecha de baja anterior a este período.');return;}
+  const desde=ingreso&&ingreso>primero?ingreso:primero,hasta=baja&&baja<ultimo?baja:ultimo;
+  const parcial=desde>primero||hasta<ultimo;
+  const diasTrab=Math.round((hasta-desde)/DIA)+1;
+  const factor=parcial?Math.min(1,diasTrab/30):1;
+  const horasLeg=leg.horas_mensuales!=null?Number(leg.horas_mensuales):null;
+  const porHora=esGrupo2||(horasLeg!=null&&horasLeg<176);
+  const basicoMensualJC=esGrupo2?r2(basico*176):basico;
+  _plantillaBasicoCompleto=basicoMensualJC;
+
+  const calc=[];
+  const fijo=(codigo,valor,cantidad)=>{if(valor!=null&&valor>0)calc.push({codigo,calculo:'fijo',valor:r2(valor),base_codigo:null,cantidad:cantidad??null});};
+  const pct=(codigo,valor,base,extra)=>calc.push({codigo,calculo:'pct',valor,base_codigo:base||null,...(extra||{})});
+  let baseCod;
+  if(porHora){
+    const valorHora=esGrupo2?basico:r2(basico/176);
+    const hIn=parseFloat(document.getElementById('calc-horas')?.value);
+    let horas=hIn>0?hIn:(horasLeg!=null?Math.round(horasLeg*factor*100)/100:null);
+    if(!horas){alert('Cargá las horas del mes (o las horas mensuales en el legajo).');return;}
+    if(faltasInj&&!(hIn>0))avisos.push('por hora: las faltas se descuentan cargando menos horas en "Horas del mes"');
+    fijo('2',valorHora*horas,horas);
+    baseCod='2';
+  } else {
+    fijo('1',basico*factor);
+    if(faltasInj>0)fijo('103',basico/30*faltasInj,faltasInj);
+    baseCod=parcial?'basico_completo':'1';
+  }
+  // Antigüedad: años cumplidos; el año nuevo suma en el mes del aniversario
+  let anios=0;
+  if(ingreso){const mi=ingreso.getUTCMonth()+1;anios=Math.max(0,(y-ingreso.getUTCFullYear())-(mo<mi?1:0));}
+  else avisos.push('sin fecha de ingreso: no se calculó antigüedad');
+  if(anios>0){
+    const tramo=(tasas||[]).find(t=>anios>=Number(t.desde_anios)&&anios<=Number(t.hasta_anios));
+    const tasa=tramo?Number(tramo.porcentaje_por_anio):1;
+    if(!tramo)avisos.push('sin tasas de antigüedad cargadas: se usó 1 % por año (art. 12 a)');
+    pct('3',Math.round(tasa*anios*10000)/10000,porHora?'2':(parcial?'basico_completo':'1'));
+  }
+  // Presentismo (premio) 10 %
+  const pierde=pierdePres||faltasInj>0;
+  if(!pierde)pct('5',10,porHora?'2':'1');
+
+  const sinAportes=_sinAportes(leg);
+  let baseOS=null;
+  if(sinAportes)avisos.push('modalidad 99: sin aportes personales (solo ART y seguro de vida)');
+  else{
+    pct('201',11);pct('202',3);
+    const parcialJornada=porHora&&horasLeg!=null&&horasLeg<176*2/3;
+    if(parcialJornada&&!leg.pluriempleo&&!conv.fuera_de_convenio){
+      baseOS=r2(basicoMensualJC*1.10); // básico + presentismo de jornada completa
+      _plantillaBaseObraSocial=baseOS;
+      pct('203',3,'legajo_os',{base_monto:baseOS,cantidad:parcial?diasTrab:null});
+    } else pct('203',3);
+    if(!conv.fuera_de_convenio)pct('206',leg.afiliado_sindicato?2.5:2);
+  }
+
+  const delMotor=new Set([...Object.values(CODIGOS_MOTOR),'1','2','3','4','5','103','201','202','203','206']);
+  const otras=leerFilasPlantillaUI().filter(f=>f.codigo&&!delMotor.has(String(f.codigo)));
+  _ultimoCalculoPlantilla={};calc.forEach(f=>{_ultimoCalculoPlantilla[f.codigo]=f;});
+  document.getElementById('plantilla-filas').innerHTML='';
+  ordenarFilasPorTipo([...calc,...otras]).forEach(f=>agregarFilaPlantilla(f));
+  const detalle=[
+    'UTEDYC',
+    porHora?`por hora (${calc.find(f=>f.codigo==='2')?.cantidad} h)`:(parcial?`${diasTrab} días (${diasTrab}/30)`:'mensual completo'),
+    `antigüedad ${anios} año(s)`,
+    pierde?'sin presentismo':'presentismo 10 %',
+    baseOS!=null?`obra social sobre jornada completa ${mon(baseOS)}`:'',
+    leg.afiliado_sindicato?'cuota sindical 2,5 %':'',
+  ].filter(Boolean);
+  estado.innerHTML=`⚙️ Calculado: ${detalle.join(' · ')}.${otras.length?` Se conservaron ${otras.length} concepto(s) cargados a mano.`:''}`
+    +(avisos.length?`<br><span style="color:var(--danger);">⚠️ ${avisos.join(' · ')}.</span>`:'')
+    +' Revisá y guardá o generá el recibo.';
+  verVistaPreviaPlantilla();
+}
+
 async function calcularDesdeConvenio(){
   if(/^\s*sac\s*$|aguinaldo/i.test(document.getElementById('plantilla-tipo').value))return calcularSACPlantilla();
   const periodo=_leerPeriodoPlantilla();
@@ -5784,7 +5892,7 @@ async function calcularDesdeConvenio(){
     const{data:emp}=await sb.from('empleados').select('fecha_ingreso').eq('id',_plantillaEmpleadoId).maybeSingle();
     const{data:leg}=await sb.from('legajo_empleado').select('convenio,categoria,horas_mensuales,base_obra_social,obra_social,afiliado_sindicato,fecha_baja,sueldo_basico,cod_modalidad,pluriempleo').eq('empleado_id',_plantillaEmpleadoId).maybeSingle();
     if(!leg?.convenio||!leg?.categoria){alert('El legajo no tiene convenio y categoría cargados.');return;}
-    const{data:conv}=await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio').eq('nombre',leg.convenio).limit(1).maybeSingle();
+    const{data:conv}=await sb.from('convenios_colectivos').select('id,obra_social_gremio,fuera_de_convenio,motor').eq('nombre',leg.convenio).limit(1).maybeSingle();
     if(!conv){alert(`No encontré el convenio "${leg.convenio}".`);return;}
     const{data:cat}=await sb.from('categorias_convenio').select('id,nombre,base_os_completa,equivalente_completa_id').eq('convenio_id',conv.id).eq('nombre',leg.categoria).limit(1).maybeSingle();
     if(!cat){alert(`No encontré la categoría "${leg.categoria}" en el convenio.`);return;}
@@ -5794,6 +5902,7 @@ async function calcularDesdeConvenio(){
     const param={};(pars||[]).forEach(q=>{if(param[q.clave]==null)param[q.clave]=Number(q.valor);});
     const{data:tasas}=await sb.from('antiguedad_convenio').select('desde_anios,hasta_anios,porcentaje_por_anio').eq('convenio_id',conv.id);
 
+    if(conv.motor==='utedyc')return await _motorUtedyc({periodo,mp,emp,leg,conv,cat,esc,tasas,faltasInj,pierdePres,avisos});
     const media=leg.horas_mensuales!=null?leg.horas_mensuales<=120:/1\/2|media/i.test(cat.nombre);
     let basicoCompleto=esc?.basico!=null?Number(esc.basico):null;
     if(basicoCompleto==null){
