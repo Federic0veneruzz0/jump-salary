@@ -1574,30 +1574,58 @@ async function exportarLSD(){
   if(!periodoSel){alert('Elegí el período en el filtro de períodos.');return;}
   const iso=normPeriodo(periodoSel);
   const{data:emp}=await sb.from('empresas').select('id,nombre,cuit,tipo_empleador').eq('id',empresaActivaId).maybeSingle();
-  let tipoEmp=emp?.tipo_empleador;
-  if(!tipoEmp){
-    tipoEmp=prompt('Tipo de empleador para el F.931 (se guarda para las próximas veces):\n1 = Dec. 814/01 art. 2 inc. B\n4 = Dec. 814/01 art. 2 inc. A\n7 = Enseñanza privada\n8 = Dec. 1212/03 AFA y clubes\n0 = Administración pública','1');
-    if(tipoEmp===null)return;
-    tipoEmp=String(tipoEmp).trim();
-    if(!/^[0-9]$/.test(tipoEmp)){alert('Tipo de empleador inválido.');return;}
-    await sb.from('empresas').update({tipo_empleador:tipoEmp}).eq('id',empresaActivaId);
-  }
-  await _ajustarContribucionesATipo(empresaActivaId,tipoEmp);
-  const nroLiq=prompt('Número de liquidación (tiene que ser mayor que las ya presentadas en ARCA para este período):','1');
-  if(nroLiq===null)return;
-  if(!/^\d{1,5}$/.test(nroLiq.trim())){alert('Número inválido.');return;}
-  // Parámetros del período (se recuerdan por período)
-  const kPar='lsd_param_'+iso;let par={};
-  try{par=JSON.parse(localStorage.getItem(kPar)||localStorage.getItem('lsd_param_ult')||'{}');}catch(e){}
+  let par={};
+  try{par=JSON.parse(localStorage.getItem('lsd_param_'+iso)||localStorage.getItem('lsd_param_ult')||'{}');}catch(e){}
+  const fmt=v=>v==null?'':String(v).replace('.',',');
+  const tipo=emp?.tipo_empleador||'1';
+  const al=ALICUOTAS_TIPO_EMPLEADOR[tipo];
+  const{data:cfg}=await sb.from('contribuciones_empresa').select('SIPA,PAMI,FNE,AAFF').eq('empresa_id',empresaActivaId).maybeSingle();
+  const difiere=al&&!(cfg&&['SIPA','PAMI','FNE','AAFF'].every(k=>Math.abs((+cfg[k]||0)-al[k])<0.005));
+  let m=document.getElementById('modal-lsd');
+  if(!m){m=document.createElement('div');m.className='modal-overlay';m.id='modal-lsd';document.body.appendChild(m);}
+  m.innerHTML=`<div class="modal" style="max-width:520px;">
+    <div class="modal-title">Libro de Sueldo Digital</div>
+    <div class="modal-sub">${emp?.nombre||''} · período ${iso.slice(5)}/${iso.slice(0,4)}</div>
+    <div class="field"><label>Tipo de empleador</label><select id="lsd-tipo">
+      ${[['1','1 · Dec. 814/01 inc. B (18 %)'],['4','4 · Dec. 814/01 inc. A'],['7','7 · Enseñanza privada'],['8','8 · AFA y clubes'],['0','0 · Administración pública']].map(([v,t])=>`<option value="${v}"${v===tipo?' selected':''}>${t}</option>`).join('')}
+    </select></div>
+    ${difiere?`<label style="display:flex;gap:6px;align-items:flex-start;font-size:12px;margin:-4px 0 10px;cursor:pointer;"><input type="checkbox" id="lsd-corregir" checked style="width:15px;height:15px;margin:2px 0 0;"> Corregir contribuciones de la empresa a SIPA ${al.SIPA} · PAMI ${al.PAMI} · FNE ${al.FNE} · AAFF ${al.AAFF} (hoy: ${cfg?`${cfg.SIPA} · ${cfg.PAMI} · ${cfg.FNE} · ${cfg.AAFF}`:'sin configurar'})</label>`:''}
+    <div class="field"><label>Número de liquidación <span style="font-weight:400;color:var(--text3);font-size:11px;">(mayor que las ya presentadas en ARCA para el período)</span></label><input id="lsd-nro" type="text" value="1"></div>
+    <div class="field"><label>Detracción Ley 27.541 <span style="font-weight:400;color:var(--text3);font-size:11px;">(mes y jornada completos)</span></label><input id="lsd-detr" type="text" value="${fmt(par.detr??7003.68)}"></div>
+    <div class="field"><label>Base mínima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = no controlar)</span></label><input id="lsd-min" type="text" value="${fmt(par.minimo)}"></div>
+    <div class="field"><label>Base máxima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = sin tope)</span></label><input id="lsd-max" type="text" value="${fmt(par.tope)}"></div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="checkbox" id="lsd-borr" style="width:15px;height:15px;margin:0;"> Incluir recibos en borrador</label>
+    <div id="lsd-err" class="err" style="display:none;"></div>
+    <div class="modal-actions"><button class="btn-sm btn-outline" style="flex:1;" onclick="cerrarModal('modal-lsd')">Cancelar</button><button class="btn-sm btn-success" style="flex:1;" onclick="_exportarLSDConfirmar('${iso}')">⬇️ Generar TXT</button></div>
+  </div>`;
+  abrirModal('modal-lsd');
+}
+async function _exportarLSDConfirmar(iso){
+  const err=t=>{const e=document.getElementById('lsd-err');e.textContent=t;e.style.display='block';};
   const num=v=>{v=String(v??'').trim();if(!v)return null;const n=parsearNumeroAR(v)??Number(v);return isFinite(n)?n:NaN;};
-  let t=prompt('Detracción Ley 27.541 por trabajador, mes completo y jornada completa:',par.detr??'7003,68');if(t===null)return;
-  const detr=num(t);if(!(detr>=0)){alert('Importe inválido.');return;}
-  t=prompt(`Base mínima imponible ANSES de ${iso.slice(5)}/${iso.slice(0,4)} (la base 10 no puede quedar por debajo; si la remuneración no la supera, no se detrae).\nVacío = no controlar:`,par.minimo??'');if(t===null)return;
-  const minimo=num(t);if(Number.isNaN(minimo)){alert('Importe inválido.');return;}
-  t=prompt(`Base máxima imponible ANSES de ${iso.slice(5)}/${iso.slice(0,4)} (tope de las bases 1, 4 y 5).\nVacío = sin tope:`,par.tope??'');if(t===null)return;
-  const tope=num(t);if(Number.isNaN(tope)){alert('Importe inválido.');return;}
-  try{const v=JSON.stringify({detr,minimo,tope});localStorage.setItem(kPar,v);localStorage.setItem('lsd_param_ult',v);}catch(e){}
-  const incluirBorr=confirm('¿Incluir también los recibos en borrador?\n\nAceptar = publicados y borradores · Cancelar = solo publicados');
+  const tipoEmp=document.getElementById('lsd-tipo').value;
+  const nroLiq=document.getElementById('lsd-nro').value.trim();
+  if(!/^\d{1,5}$/.test(nroLiq))return err('Número de liquidación inválido.');
+  const detr=num(document.getElementById('lsd-detr').value);if(!(detr>=0))return err('Detracción inválida.');
+  const minimo=num(document.getElementById('lsd-min').value);if(Number.isNaN(minimo))return err('Mínimo inválido.');
+  const tope=num(document.getElementById('lsd-max').value);if(Number.isNaN(tope))return err('Máximo inválido.');
+  const incluirBorr=document.getElementById('lsd-borr').checked;
+  const corregir=document.getElementById('lsd-corregir')?.checked;
+  try{const v=JSON.stringify({detr,minimo,tope});localStorage.setItem('lsd_param_'+iso,v);localStorage.setItem('lsd_param_ult',v);}catch(e){}
+  await sb.from('empresas').update({tipo_empleador:tipoEmp}).eq('id',empresaActivaId);
+  if(corregir){
+    const al=ALICUOTAS_TIPO_EMPLEADOR[tipoEmp];
+    if(al){
+      const{data:ex}=await sb.from('contribuciones_empresa').select('id').eq('empresa_id',empresaActivaId).maybeSingle();
+      const r=ex?await sb.from('contribuciones_empresa').update(al).eq('empresa_id',empresaActivaId):await sb.from('contribuciones_empresa').insert({empresa_id:empresaActivaId,...al,'Obra Social':6,LRT:0,SVC:0,FFEP:0});
+      if(r.error)return err('No se pudieron corregir las contribuciones: '+r.error.message);
+    }
+  }
+  const{data:emp}=await sb.from('empresas').select('id,nombre,cuit').eq('id',empresaActivaId).maybeSingle();
+  cerrarModal('modal-lsd');
+  await _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr});
+}
+async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}){
 
   try{
     let q=sb.from('recibos').select('id,empleado_id,tipo,estado,fecha_pago,datos_json,empleados(nombre,cuil)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
