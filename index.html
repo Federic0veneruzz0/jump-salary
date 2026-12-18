@@ -1591,9 +1591,10 @@ async function exportarLSD(){
     </select></div>
     ${difiere?`<label style="display:flex;gap:6px;align-items:flex-start;font-size:12px;margin:-4px 0 10px;cursor:pointer;"><input type="checkbox" id="lsd-corregir" checked style="width:15px;height:15px;margin:2px 0 0;"> Corregir contribuciones de la empresa a SIPA ${al.SIPA} · PAMI ${al.PAMI} · FNE ${al.FNE} · AAFF ${al.AAFF} (hoy: ${cfg?`${cfg.SIPA} · ${cfg.PAMI} · ${cfg.FNE} · ${cfg.AAFF}`:'sin configurar'})</label>`:''}
     <div class="field"><label>Número de liquidación <span style="font-weight:400;color:var(--text3);font-size:11px;">(mayor que las ya presentadas en ARCA para el período)</span></label><input id="lsd-nro" type="text" value="1"></div>
-    <div class="field"><label>Detracción Ley 27.541 <span style="font-weight:400;color:var(--text3);font-size:11px;">(mes y jornada completos)</span></label><input id="lsd-detr" type="text" value="${fmt(par.detr??7003.68)}"></div>
+    <div class="field"><label>Detracción Ley 27.541 <span style="font-weight:400;color:var(--text3);font-size:11px;">(mes y jornada completos)</span></label><input id="lsd-detr" type="text" value="${fmt(par.detr??7003)}"></div>
     <div class="field"><label>Base mínima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = no controlar)</span></label><input id="lsd-min" type="text" value="${fmt(par.minimo)}"></div>
     <div class="field"><label>Base máxima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = sin tope)</span></label><input id="lsd-max" type="text" value="${fmt(par.tope)}"></div>
+    <div class="field"><label>Detracciones que corrige ARCA <span style="font-weight:400;color:var(--text3);font-size:11px;">(una por línea: CUIL importe · ej. 20360281230 4692)</span></label><textarea id="lsd-ajustes" rows="3" style="width:100%;font-family:monospace;font-size:12px;">${(par.ajustes||'').replace(/</g,'&lt;')}</textarea></div>
     <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="checkbox" id="lsd-borr" style="width:15px;height:15px;margin:0;"> Incluir recibos en borrador</label>
     <div id="lsd-err" class="err" style="display:none;"></div>
     <div class="modal-actions"><button class="btn-sm btn-outline" style="flex:1;" onclick="cerrarModal('modal-lsd')">Cancelar</button><button class="btn-sm btn-success" style="flex:1;" onclick="_exportarLSDConfirmar('${iso}')">⬇️ Generar TXT</button></div>
@@ -1610,8 +1611,17 @@ async function _exportarLSDConfirmar(iso){
   const minimo=num(document.getElementById('lsd-min').value);if(Number.isNaN(minimo))return err('Mínimo inválido.');
   const tope=num(document.getElementById('lsd-max').value);if(Number.isNaN(tope))return err('Máximo inválido.');
   const incluirBorr=document.getElementById('lsd-borr').checked;
+  const proporJor=false;
+  const ajustesTxt=document.getElementById('lsd-ajustes').value.trim();
+  const ajustes={};
+  for(const ln of ajustesTxt.split(/\n+/).filter(x=>x.trim())){
+    const m=/^\s*([\d-]{11,13})\s+([\d.,]+)\s*$/.exec(ln);
+    const cu=m?m[1].replace(/\D/g,''):'';const v=m?num(m[2]):NaN;
+    if(cu.length!==11||!(v>=0))return err('Línea de detracción inválida: '+ln);
+    ajustes[cu]=v;
+  }
   const corregir=document.getElementById('lsd-corregir')?.checked;
-  try{const v=JSON.stringify({detr,minimo,tope});localStorage.setItem('lsd_param_'+iso,v);localStorage.setItem('lsd_param_ult',v);}catch(e){}
+  try{const v=JSON.stringify({detr,minimo,tope,proporJor,ajustes:ajustesTxt});localStorage.setItem('lsd_param_'+iso,v);localStorage.setItem('lsd_param_ult',v);}catch(e){}
   await sb.from('empresas').update({tipo_empleador:tipoEmp}).eq('id',empresaActivaId);
   if(corregir){
     const al=ALICUOTAS_TIPO_EMPLEADOR[tipoEmp];
@@ -1623,12 +1633,12 @@ async function _exportarLSDConfirmar(iso){
   }
   const{data:emp}=await sb.from('empresas').select('id,nombre,cuit').eq('id',empresaActivaId).maybeSingle();
   cerrarModal('modal-lsd');
-  await _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr});
+  await _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes});
 }
-async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}){
+async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes={}}){
 
   try{
-    let q=sb.from('recibos').select('id,empleado_id,tipo,estado,fecha_pago,datos_json,empleados(nombre,cuil)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
+    let q=sb.from('recibos').select('id,empleado_id,tipo,estado,fecha_pago,datos_json,empleados(nombre,cuil,fecha_ingreso)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
     q=incluirBorr?q.in('estado',['publicado','borrador']):q.eq('estado','publicado');
     const{data:recs,error}=await q;
     if(error)throw error;
@@ -1647,6 +1657,9 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}
     const N=(v,n)=>String(Math.max(0,Math.round(Number(v)||0))).slice(-n).padStart(n,'0');
     const D=(v,n)=>String(Math.round(Math.abs(Number(v)||0)*100)).padStart(n,'0').slice(-n);
     const C=(v,n)=>{const t=String(v??'').trim().replace(/^0+(?=\d)/,'');return(/^\d+$/.test(t)?t.padStart(n,'0'):t).slice(0,n).padEnd(n,' ');};
+    const Lz=(v,n)=>String(v??'').trim().replace(/^0+(?=\d)/,'').slice(0,n).padEnd(n,' ');
+    const cbuOK=c=>{if(!/^\d{22}$/.test(c))return false;const dv=(d,w)=>{let t=0;for(let i=0;i<w.length;i++)t+=(+d[i])*w[i];return(10-t%10)%10;};
+      return dv(c.slice(0,7),[7,1,3,9,7,1,3])===+c[7]&&dv(c.slice(8,21),[3,9,7,1,3,9,7,1,3,9,7,1,3])===+c[21];};
     const fecha=f=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(f||'');return m?m[1]+m[2]+m[3]:'';};
     const r2=v=>Math.round(v*100)/100;
 
@@ -1682,17 +1695,21 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}
         const arca=mapP[c.cod]?.codigo_arca||arcaSugerido(c.cod,c.tipo);
         if(!arca)avisos.push(`${nombre}: el concepto ${c.cod} no tiene código ARCA`);
         const dc=(c.tipo==='ded'||c.tipo==='ded_rem')?'D':'C';
-        const cant=c.cant!=null?Number(c.cant):(c.cod==='1'?30:null);
-        const unid=c.cod==='2'?'H':(c.cant!=null||c.cod==='1')?'D':'';
-        l03.push('03'+N(cuil,11)+A(c.cod,10)+D(cant??0,5)+A(unid,1)+D(c.importe,15)+dc+'000000');
+        const cant=c.cant!=null&&Number(c.cant)>0?Number(c.cant):(c.cod==='1'?30:1);
+        l03.push('03'+N(cuil,11)+String(c.cod).padStart(10,'0').slice(-10)+D(cant,5)+'$'+D(c.importe,15)+dc+'      ');
       }
       // Registro 02
       const fp=lista.find(r=>r.fecha_pago)?.fecha_pago;
       const cbu=String(leg.cbu||'').replace(/\D/g,'');
-      const forma=cbu.length===22?'3':'1';
-      l02.push('02'+N(cuil,11)+A(leg.numero_legajo||'',10)+A('',50)+(forma==='3'?N(cbu,22):A('',22).replace(/ /g,'0'))+N(diasTrab!=null&&diasTrab>0&&diasTrab<30?diasTrab:0,3)+A(fecha(fp),8).replace(/ /g,'0')+A('',8)+forma);
+      const okCBU=cbuOK(cbu);
+      if(cbu&&!okCBU)avisos.push(`${nombre}: el CBU del legajo no es válido (${cbu}); se informa sin CBU`);
+      const forma=okCBU?'3':'2';
+      l02.push('02'+N(cuil,11)+A(leg.numero_legajo||'',10)+A('',50)+(okCBU?cbu:A('',22))+N(diasTrab!=null&&diasTrab>0&&diasTrab<30?diasTrab:0,3)+A(fecha(fp),8).replace(/ /g,'0')+A('',8)+forma);
       // Registro 04
-      const enCCT=leg.convenio&&!fueraPor[leg.convenio]?'1':'0';
+      const enCCT=String(leg.cod_modalidad||'').replace(/^0+/,'')==='99'?'0':'1';
+      if(!leg.convenio)avisos.push(`${nombre}: el legajo no tiene convenio cargado`);
+      const fi=r0.empleados?.fecha_ingreso||'';
+      const dIni=fi.slice(0,7)===iso?+fi.slice(8,10):1;
       const sinAportes=String(leg.cod_modalidad||'').replace(/^0+/,'')==='99';
       let codOS=String(leg.obra_social||'').trim();
       if(!/^\d{6}$/.test(codOS)){
@@ -1705,34 +1722,43 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}
       // incluye la jornada completa del 92 ter y la asignación no remunerativa de la OS del gremio.
       const impOS=(concs['203']?.importe||0)+(concs['221']?.importe||0);
       const baseOSrec=impOS>0?r2(impOS/0.03):null;
-      const baseOSfinal=Math.max(baseOSrec||0,baseOS||0);
-      const difOS=!sinAportes&&baseOSfinal>rem+1?r2(baseOSfinal-rem):0;
+      // Diferencia de base OS (como SOS): jornada completa del legajo/recibo, o si hay aporte OS sobre no remunerativo (221), el 416
+      let difOS=0;
+      if(!sinAportes){
+        if(baseOS!=null&&baseOS>rem+1)difOS=r2(baseOS-rem);
+        else if(concs['221']?.importe&&concs['416']?.importe)difOS=r2(concs['416'].importe);
+        else if(baseOSrec&&baseOSrec>rem+1)difOS=r2(baseOSrec-rem);
+      }
+      const apAdOS=sinAportes?0:r2(concs['221']?.importe||0);
+      const difLRT=r2(Math.max(0,(rem+norem)-rem));
       const b=rem;
       const bruto=r2(rem+norem);
       // Detracción Ley 27.541 art. 22: proporcional a la jornada (92 ter) y a los días si el mes es incompleto;
       // SAC: 50 % adicional; la base 10 no puede quedar debajo del mínimo imponible.
       const hJC=motorPor[leg.convenio]==='utedyc'?176:200;
       const hLeg=horas!=null?horas:(+leg.horas_mensuales||0);
-      const fJor=hLeg>0&&hLeg<hJC?hLeg/hJC:1;
+      const fJor=proporJor&&hLeg>0&&hLeg<hJC*0.9?hLeg/hJC:1;
       const fDias=diasTrab!=null&&diasTrab>0&&diasTrab<30?diasTrab/30:1;
+      // Criterio del estudio: detracción completa a todos; solo se reduce cuando la base 10 quedaría debajo del mínimo
       let detrae=0;
       if(!sinAportes&&rem>0){
-        detrae=detr*fJor*fDias+(sac>0?detr*0.5*fJor:0);
+        detrae=detr+(sac>0?detr*0.5:0);
         if(minimo!=null)detrae=Math.min(detrae,Math.max(0,rem-minimo));
         detrae=r2(Math.min(detrae,rem));
       }
+      if(ajustes[cuil]!=null&&!sinAportes)detrae=r2(Math.min(ajustes[cuil],rem));
       const base10=detrae>0?r2(rem-detrae):0;
       const topeP=tope!=null?r2(tope*fDias):null;
       const cap=v=>topeP!=null?Math.min(v,topeP):v;
       if(sinAportes&&!codOS)codOS='000000';
       let l='04'+N(cuil,11)
         +(leg.conyuge?'1':'0')+N(leg.hijos||0,2)+enCCT+'1'+'0'+A(tipoEmp,1)+'0'
-        +C(leg.situacion_revista_codigo||'1',2)+C(leg.cod_condicion||'1',2)+C(leg.cod_actividad||'49',3)+C(leg.cod_modalidad||'8',3)
-        +C(leg.cod_siniestrado||'0',2)+C(leg.cod_zona||'1',2)
-        +C('1',2)+'01'+'00'+'00'+'00'+'00'
+        +Lz(leg.situacion_revista_codigo||'1',2)+Lz(leg.cod_condicion||'1',2)+C(leg.cod_actividad||'49',3)+Lz(leg.cod_modalidad||'8',3)
+        +Lz(leg.cod_siniestrado||'0',2)+C(leg.cod_zona||'1',2)
+        +Lz(leg.situacion_revista_codigo||'1',2)+N(dIni,2)+'  '+'00'+'  '+'00'
         +N(dias,2)+N(horas||0,3)+D(0,5)+D(0,5)
-        +A(codOS,6)+N(leg.adherentes||0,2)+D(0,15)+D(0,15)
-        +D(difOS,15)+D(difOS,15)+D(0,15)+D(0,15)
+        +A(codOS,6)+N(leg.adherentes||0,2)+D(apAdOS,15)+D(0,15)
+        +D(difOS,15)+D(difOS,15)+D(difLRT,15)+D(0,15)
         +D(bruto,15)
         // bases: 1 aportes SIPA, 2 contrib. SIPA/INSSJP, 3 FNE/AAFF, 4 aportes OS, 5 aportes INSSJP, 6-7 regímenes especiales,
         // 8 contrib. OS, 9 LRT (también para modalidad 99), 10 contribuciones Ley 27.430 (sin detracción)
@@ -1745,7 +1771,7 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr}
     const l01='01'+N(String(emp.cuit||'').replace(/\D/g,''),11)+'SJ'+iso.replace('-','')+'M'+N(nroLiq.trim(),5)+'30'+N(l04.length,6);
     const lineas=[l01];
     // Orden: por empleado, 02 y sus 03
-    l02.forEach(x=>{lineas.push(x);const cu=x.slice(2,13);l03.filter(y=>y.slice(2,13)===cu).forEach(y=>lineas.push(y));});
+    lineas.push(...l02,...l03);
     l04.forEach(x=>lineas.push(x));
     // ANSI (latin1): no hay acentos en los campos, pero por las dudas se quitan
     const txt=lineas.join('\r\n').normalize('NFD').replace(/[\u0300-\u036f]/g,'')+'\r\n';
