@@ -463,6 +463,7 @@ tr:last-child td{border-bottom:none;}
                 <option value="pendiente">Solo pendientes</option>
               </select>
               <button class="btn-sm btn-outline" onclick="abrirModalListado(false)">📋 Generar listado</button>
+              <button class="btn-sm btn-gold" onclick="exportarLSD()">⬇️ Libro de Sueldo Digital (.txt)</button>
             </div>
           </div>
           <div id="tabla-recibos-contador"><div class="loading">Cargando...</div></div>
@@ -1003,27 +1004,27 @@ tr:last-child td{border-bottom:none;}
         </div>
         <div class="field" style="margin-bottom:0;">
           <label>Modalidad de contratación (código)</label>
-          <input oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-modalidad" list="dl-modalidades" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+          <input onfocus="this.dataset.prev=this.value;this.value=''" onblur="if(!this.value)this.value=this.dataset.prev||'';mostrarDescCodigoF931(this)" oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-modalidad" list="dl-modalidades" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
           <div id="legajo-cod-modalidad-desc" style="font-size:12px;font-weight:600;color:var(--navy2);margin-top:4px;min-height:16px;"></div>
         </div>
         <div class="field" style="margin-bottom:0;">
           <label>Condición (código)</label>
-          <input oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-condicion" list="dl-condiciones" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+          <input onfocus="this.dataset.prev=this.value;this.value=''" onblur="if(!this.value)this.value=this.dataset.prev||'';mostrarDescCodigoF931(this)" oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-condicion" list="dl-condiciones" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
           <div id="legajo-cod-condicion-desc" style="font-size:12px;font-weight:600;color:var(--navy2);margin-top:4px;min-height:16px;"></div>
         </div>
         <div class="field" style="margin-bottom:0;">
           <label>Actividad (código)</label>
-          <input oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-actividad" list="dl-actividades" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+          <input onfocus="this.dataset.prev=this.value;this.value=''" onblur="if(!this.value)this.value=this.dataset.prev||'';mostrarDescCodigoF931(this)" oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-actividad" list="dl-actividades" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
           <div id="legajo-cod-actividad-desc" style="font-size:12px;font-weight:600;color:var(--navy2);margin-top:4px;min-height:16px;"></div>
         </div>
         <div class="field" style="margin-bottom:0;">
           <label>Zona (código)</label>
-          <input oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-zona" list="dl-zonas" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+          <input onfocus="this.dataset.prev=this.value;this.value=''" onblur="if(!this.value)this.value=this.dataset.prev||'';mostrarDescCodigoF931(this)" oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-zona" list="dl-zonas" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
           <div id="legajo-cod-zona-desc" style="font-size:12px;font-weight:600;color:var(--navy2);margin-top:4px;min-height:16px;"></div>
         </div>
         <div class="field" style="margin-bottom:0;">
           <label>Siniestrado (código)</label>
-          <input oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-siniestrado" list="dl-siniestrados" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
+          <input onfocus="this.dataset.prev=this.value;this.value=''" onblur="if(!this.value)this.value=this.dataset.prev||'';mostrarDescCodigoF931(this)" oninput="mostrarDescCodigoF931(this)" type="text" id="legajo-cod-siniestrado" list="dl-siniestrados" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;">
           <div id="legajo-cod-siniestrado-desc" style="font-size:12px;font-weight:600;color:var(--navy2);margin-top:4px;min-height:16px;"></div>
         </div>
       </div>
@@ -1514,18 +1515,178 @@ async function cargarConceptosEmpresa(empId){
 
   if(!filas.length){cont.innerHTML=`<div class="empty"><div class="empty-icon">🔢</div><div class="empty-title">Sin conceptos todavía</div></div>`;return;}
   const tipoLabel={rem:'Suma al bruto',ded:'Descuento',norem:'No remunerativo'};
-  let html=`<table><thead><tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Cálculo</th><th>Base</th><th>Origen</th><th></th></tr></thead><tbody>`;
+  let html=`<div style="font-size:12px;color:var(--text3);margin-bottom:8px;"><strong>Código ARCA</strong>: el concepto de ARCA con el que este código está registrado en el Libro de Sueldo Digital. Tiene que coincidir con lo cargado en ARCA. En gris, el sugerido (se usa si no cargás otro).</div>
+  <table><thead><tr><th>Código</th><th>Nombre</th><th>Tipo</th><th>Cálculo</th><th>Base</th><th>Código ARCA</th><th>Origen</th><th></th></tr></thead><tbody>`;
   filas.forEach(c=>{
+    const arcaGuardado=mapPropios[c.codigo]?.codigo_arca||'';
+    const arcaSug=arcaSugerido(c.codigo,c.tipo);
     const calculoTexto=c.calculo==='pct'?(c.porcentaje!=null?c.porcentaje+'%':'Porcentaje'):c.calculo==='fijo'?'Monto fijo':'—';
     const baseTexto=c.base_codigo?`Concepto ${c.base_codigo}`:'Sueldo bruto';
     const origenHtml=c.origen==='propio'?'<span style="color:var(--navy2);font-weight:600;">Propio</span>':'<span style="color:var(--text3);">Genérico</span>';
     const accionesHtml=c.origen==='propio'
       ? `<button class="btn-sm btn-outline" onclick="editarConceptoEmpresa('${c.codigo}','${(c.nombre||'').replace(/'/g,"\\'")}','${c.tipo}','${c.calculo||''}','${c.porcentaje??''}','${c.base_codigo||''}')">Editar</button> <button class="btn-sm btn-outline" onclick="eliminarConceptoEmpresa('${c.id}')">Quitar</button>`
       : `<button class="btn-sm btn-outline" onclick="editarConceptoEmpresa('${c.codigo}','${(c.nombre||'').replace(/'/g,"\\'")}','${c.tipo}','${c.calculo||''}','${c.porcentaje??''}','${c.base_codigo||''}')">Editar</button>`;
-    html+=`<tr><td><strong>${c.codigo}</strong></td><td>${c.nombre}</td><td>${tipoLabel[c.tipo]||c.tipo}</td><td>${calculoTexto}</td><td>${baseTexto}</td><td>${origenHtml}</td><td>${accionesHtml}</td></tr>`;
+    const arcaHtml=`<input type="text" maxlength="6" inputmode="numeric" value="${arcaGuardado}" placeholder="${arcaSug}" onchange="guardarCodigoArca('${c.codigo}',this.value,'${(c.nombre||'').replace(/'/g,"\\'")}','${c.tipo}')" style="width:80px;padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;font-size:12px;">`;
+    html+=`<tr><td><strong>${c.codigo}</strong></td><td>${c.nombre}</td><td>${tipoLabel[c.tipo]||c.tipo}</td><td>${calculoTexto}</td><td>${baseTexto}</td><td>${arcaHtml}</td><td>${origenHtml}</td><td>${accionesHtml}</td></tr>`;
   });
   html+='</tbody></table>';
   cont.innerHTML=html;
+}
+
+// ─── CÓDIGOS ARCA (Libro de Sueldo Digital) ───
+// Sugeridos: los que usa SOS para estos códigos y la clasificación general de ARCA (Anexo I).
+const ARCA_SUGERIDO={'1':'110000','2':'110000','3':'160001','4':'160001','5':'170001','7':'161000','8':'161000','11':'110000',
+  '41':'120000','42':'120003','103':'110000','105':'161000','111':'161000',
+  '201':'810000','202':'810001','203':'810002','206':'810004','211':'821000','221':'810002','226':'820000',
+  '415':'551000','416':'551000'};
+function arcaSugerido(codigo,tipo){
+  if(ARCA_SUGERIDO[codigo])return ARCA_SUGERIDO[codigo];
+  return{rem:'110000',ded_rem:'110000',norem:'551000',ded:'820000'}[tipo]||'';
+}
+async function guardarCodigoArca(codigo,valor,nombre,tipo){
+  const v=String(valor||'').replace(/\D/g,'');
+  if(v&&v.length!==6){alert('El código ARCA tiene 6 dígitos (ej. 110000).');return;}
+  const{data:ex}=await sb.from('conceptos_empresa').select('id').eq('empresa_id',empresaActivaId).eq('codigo',codigo).maybeSingle();
+  const{error}=ex
+    ?await sb.from('conceptos_empresa').update({codigo_arca:v||null}).eq('id',ex.id)
+    :await sb.from('conceptos_empresa').insert({empresa_id:empresaActivaId,codigo,nombre,tipo,codigo_arca:v||null});
+  if(error){alert('No se pudo guardar: '+error.message);return;}
+  showToast(`✅ Código ARCA de ${codigo}: ${v||'sugerido'}.`);
+}
+
+// ─── EXPORTACIÓN LIBRO DE SUELDO DIGITAL (TXT de importación, ARCA) ───
+// Registros 01 (liquidación), 02 (empleado), 03 (conceptos) y 04 (datos F.931 y bases).
+// Toma los recibos de la empresa y el período del filtro (sueldo + SAC del mes en una sola liquidación).
+async function exportarLSD(){
+  if(!empresaActivaId){alert('Elegí una empresa arriba.');return;}
+  const periodoSel=document.getElementById('filtro-periodo-rec')?.value;
+  if(!periodoSel){alert('Elegí el período en el filtro de períodos.');return;}
+  const iso=normPeriodo(periodoSel);
+  const{data:emp}=await sb.from('empresas').select('id,nombre,cuit,tipo_empleador').eq('id',empresaActivaId).maybeSingle();
+  let tipoEmp=emp?.tipo_empleador;
+  if(!tipoEmp){
+    tipoEmp=prompt('Tipo de empleador para el F.931 (se guarda para las próximas veces):\n1 = Dec. 814/01 art. 2 inc. B\n4 = Dec. 814/01 art. 2 inc. A\n7 = Enseñanza privada\n8 = Dec. 1212/03 AFA y clubes\n0 = Administración pública','1');
+    if(tipoEmp===null)return;
+    tipoEmp=String(tipoEmp).trim();
+    if(!/^[0-9]$/.test(tipoEmp)){alert('Tipo de empleador inválido.');return;}
+    await sb.from('empresas').update({tipo_empleador:tipoEmp}).eq('id',empresaActivaId);
+  }
+  const nroLiq=prompt('Número de liquidación (tiene que ser mayor que las ya presentadas en ARCA para este período):','1');
+  if(nroLiq===null)return;
+  if(!/^\d{1,5}$/.test(nroLiq.trim())){alert('Número inválido.');return;}
+  const incluirBorr=confirm('¿Incluir también los recibos en borrador?\n\nAceptar = publicados y borradores · Cancelar = solo publicados');
+
+  try{
+    let q=sb.from('recibos').select('id,empleado_id,tipo,estado,fecha_pago,datos_json,empleados(nombre,cuil)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
+    q=incluirBorr?q.in('estado',['publicado','borrador']):q.eq('estado','publicado');
+    const{data:recs,error}=await q;
+    if(error)throw error;
+    if(!recs?.length){alert('No hay recibos para ese período.');return;}
+    const{data:propios}=await sb.from('conceptos_empresa').select('codigo,nombre,tipo,calculo,porcentaje,base_codigo,codigo_arca').eq('empresa_id',empresaActivaId);
+    const mapP={};propios?.forEach(c=>mapP[c.codigo]=c);
+    const ids=[...new Set(recs.map(r=>r.empleado_id))];
+    const{data:legs}=await sb.from('legajo_empleado').select('*').in('empleado_id',ids);
+    const legPor={};legs?.forEach(l=>legPor[l.empleado_id]=l);
+    const{data:oss}=await sb.from('obras_sociales').select('nombre,codigo');
+    const{data:convs}=await sb.from('convenios_colectivos').select('nombre,fuera_de_convenio');
+    const fueraPor={};convs?.forEach(c=>fueraPor[c.nombre]=!!c.fuera_de_convenio);
+
+    // Formato
+    const A=(v,n)=>String(v??'').slice(0,n).padEnd(n,' ');
+    const N=(v,n)=>String(Math.max(0,Math.round(Number(v)||0))).slice(-n).padStart(n,'0');
+    const D=(v,n)=>String(Math.round(Math.abs(Number(v)||0)*100)).padStart(n,'0').slice(-n);
+    const C=(v,n)=>{const t=String(v??'').trim().replace(/^0+(?=\d)/,'');return(/^\d+$/.test(t)?t.padStart(n,'0'):t).slice(0,n).padEnd(n,' ');};
+    const fecha=f=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(f||'');return m?m[1]+m[2]+m[3]:'';};
+    const r2=v=>Math.round(v*100)/100;
+
+    const porEmp={};
+    recs.forEach(r=>{(porEmp[r.empleado_id]=porEmp[r.empleado_id]||[]).push(r);});
+    const avisos=[];
+    const l02=[],l03=[],l04=[];
+    const yy=+iso.slice(0,4),mm=+iso.slice(5,7),diasMes=new Date(Date.UTC(yy,mm,0)).getUTCDate();
+    for(const[empId,lista]of Object.entries(porEmp)){
+      const r0=lista[0];
+      const nombre=r0.empleados?.nombre||'';
+      const cuil=String(r0.empleados?.cuil||'').replace(/\D/g,'');
+      if(cuil.length!==11){avisos.push(`${nombre}: CUIL inválido, no se incluye`);continue;}
+      const leg=legPor[empId]||{};
+      // Conceptos de todos los recibos del período
+      const concs={};let rem=0,norem=0,sac=0,horas=null,baseOS=null;
+      for(const r of lista){
+        const d=r.datos_json||{};
+        if(d['Base OS']!=null)baseOS=Math.max(baseOS||0,Number(d['Base OS']));
+        extraerConceptos(d,mapP).forEach(c=>{
+          const k=String(c.cod);
+          if(!concs[k])concs[k]={cod:k,tipo:c.tipo,importe:0,cant:d.Cantidades?.[k]??null};
+          concs[k].importe+=Number(c.importe)||0;
+          if(c.tipo==='rem')rem+=c.importe; else if(c.tipo==='ded_rem')rem-=c.importe; else if(c.tipo==='norem')norem+=c.importe;
+          if(/^4[12]$/.test(k))sac+=c.importe;
+          if(k==='2'&&d.Cantidades?.['2']!=null)horas=Number(d.Cantidades['2']);
+        });
+      }
+      rem=r2(rem);norem=r2(norem);
+      for(const c of Object.values(concs)){
+        if(!c.importe)continue;
+        const arca=mapP[c.cod]?.codigo_arca||arcaSugerido(c.cod,c.tipo);
+        if(!arca)avisos.push(`${nombre}: el concepto ${c.cod} no tiene código ARCA`);
+        const dc=(c.tipo==='ded'||c.tipo==='ded_rem')?'D':'C';
+        const cant=c.cant!=null?Number(c.cant):(c.cod==='1'?30:null);
+        const unid=c.cod==='2'?'H':(c.cant!=null||c.cod==='1')?'D':'';
+        l03.push('03'+N(cuil,11)+A(c.cod,10)+D(cant??0,5)+A(unid,1)+D(c.importe,15)+dc+'000000');
+      }
+      // Registro 02
+      const fp=lista.find(r=>r.fecha_pago)?.fecha_pago;
+      const cbu=String(leg.cbu||'').replace(/\D/g,'');
+      const forma=cbu.length===22?'3':'1';
+      l02.push('02'+N(cuil,11)+A(leg.numero_legajo||'',10)+A('',50)+(forma==='3'?N(cbu,22):A('',22).replace(/ /g,'0'))+N(0,3)+A(fecha(fp),8).replace(/ /g,'0')+A('',8)+forma);
+      // Registro 04
+      const sinAportes=String(leg.cod_modalidad||'').replace(/^0+/,'')==='99';
+      const enCCT=leg.convenio&&!fueraPor[leg.convenio]?'1':'0';
+      let codOS=String(leg.obra_social||'').trim();
+      if(!/^\d{6}$/.test(codOS)){
+        const o=(oss||[]).find(x=>normalizarTexto(x.nombre||'')===normalizarTexto(resolverNombreObraSocial(codOS)));
+        codOS=o?.codigo?String(o.codigo).padStart(6,'0'):'';
+      }
+      if(!codOS)avisos.push(`${nombre}: sin código de obra social`);
+      const dias=horas?0:diasMes>30?30:diasMes;
+      const difOS=baseOS!=null&&!sinAportes?r2(Math.max(0,baseOS-rem)):0;
+      const b=sinAportes?0:rem;
+      const bruto=r2(rem+norem);
+      let l='04'+N(cuil,11)
+        +(leg.conyuge?'1':'0')+N(leg.hijos||0,2)+enCCT+'1'+'0'+A(tipoEmp,1)+'0'
+        +C(leg.situacion_revista_codigo||'1',2)+C(leg.cod_condicion||'1',2)+C(leg.cod_actividad||'49',3)+C(leg.cod_modalidad||'8',3)
+        +C(leg.cod_siniestrado||'0',2)+C(leg.cod_zona||'1',2)
+        +C('1',2)+'01'+'00'+'00'+'00'+'00'
+        +N(dias,2)+N(horas||0,3)+D(0,5)+D(0,5)
+        +A(codOS,6)+N(leg.adherentes||0,2)+D(0,15)+D(0,15)
+        +D(difOS,15)+D(difOS,15)+D(0,15)+D(0,15)
+        +D(bruto,15)
+        // bases: 1 aportes SIPA, 2 contrib. SIPA/INSSJP, 3 FNE/AAFF, 4 aportes OS, 5 aportes INSSJP, 6-7 regímenes especiales,
+        // 8 contrib. OS, 9 LRT (también para modalidad 99), 10 contribuciones Ley 27.430 (sin detracción)
+        +D(b,15)+D(b,15)+D(b,15)+D(b,15)+D(b,15)+D(0,15)+D(0,15)+D(b,15)+D(rem,15)
+        +D(0,15)+D(0,15)+D(b,15)+D(0,15);
+      if(l.length!==370)avisos.push(`${nombre}: registro 04 de ${l.length} posiciones (deberían ser 370)`);
+      l04.push(l);
+    }
+    if(!l04.length){alert('No quedó ningún empleado para exportar.\n\n'+avisos.join('\n'));return;}
+    const l01='01'+N(String(emp.cuit||'').replace(/\D/g,''),11)+'SJ'+iso.replace('-','')+'M'+N(nroLiq.trim(),5)+'30'+N(l04.length,6);
+    const lineas=[l01];
+    // Orden: por empleado, 02 y sus 03
+    l02.forEach(x=>{lineas.push(x);const cu=x.slice(2,13);l03.filter(y=>y.slice(2,13)===cu).forEach(y=>lineas.push(y));});
+    l04.forEach(x=>lineas.push(x));
+    // ANSI (latin1): no hay acentos en los campos, pero por las dudas se quitan
+    const txt=lineas.join('\r\n').normalize('NFD').replace(/[\u0300-\u036f]/g,'')+'\r\n';
+    const blob=new Blob([txt],{type:'text/plain'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download=`LSD ${String(emp.cuit||'').replace(/\D/g,'')} ${iso.replace('-','')} liq${nroLiq.trim()}.txt`;
+    document.body.appendChild(a);a.click();a.remove();
+    alert(`✅ Archivo generado: ${l04.length} empleado(s), ${l03.length} concepto(s).`+(avisos.length?`\n\n⚠️ Revisar:\n${avisos.join('\n')}`:'')
+      +'\n\nSubilo en ARCA → Libro de Sueldo Digital → Importar. ARCA valida el archivo y lista cualquier error antes de aceptarlo.');
+  }catch(err){
+    console.error('LSD:',err);
+    alert('No se pudo generar el archivo: '+err.message);
+  }
 }
 
 function editarConceptoEmpresa(codigo,nombre,tipo,calculo,porcentaje,base_codigo){
@@ -4751,25 +4912,21 @@ function onCambioSituacionLegajo(){
 // ─── CÓDIGOS F.931 (SICOSS): descripción al lado del código ───
 // Catálogo de los códigos de uso habitual. Para sumar uno, agregarlo acá.
 const CODIGOS_F931={
-  modalidad:{
-    '1':'A tiempo parcial indeterminado / permanente',
-    '8':'A tiempo completo indeterminado / permanente',
-    '11':'Trabajo de temporada',
-    '12':'Trabajo eventual',
-    '14':'Nuevo período de prueba',
-    '21':'A tiempo parcial determinado (plazo fijo)',
-    '22':'A tiempo completo determinado (plazo fijo)',
-    '99':'LRT (directores SA, municipios, etc.)',
-  },
+  // Tabla completa de SICOSS/SOS
+  modalidad:{'0':"Contrato Modalidad Promovida. Reducción 0%",'1':"A tiempo parcial: Indeterminado/permanente",'2':"Becarios - Residencias médicas Ley N° 22.127",'3':"De aprendizaje Ley N° 25.013",'4':"Especial de Fomento del Empleo Ley N° 24.465",'5':"Fomento del Empleo Ley N° 24.013 y Ley N° 24.465",'6':"Lanzamiento nueva actividad. Idem 005",'7':"Período de prueba Ley N° 24.465 y Ley N° 25.013",'8':"A Tiempo completo indeterminado/Trabajo permanente",'9':"Práctica laboral para jóvenes",'10':"Pasantías Ley N° 25.165 Decreto N° 340/92 - Pasant",'11':"Trabajo de temporada",'12':"Trabajo eventual",'13':"Trabajo formación",'14':"Nuevo Período de Prueba",'15':"Puesto Nuevo Varones y Mujeres de 25 a 44 años Ley",'16':"Nuevo Período de Prueba Trabajador Discapacitado A",'17':"Puesto Nuevo menor de 25 años, Varones y Mujeres d",'18':"Trabajador Discapacitado Art. 34 Ley N° 24.147",'19':"Puesto Nuevo Varones y Mujeres 25 a 44 años Art. 3",'20':"Puesto Nuevo Menor 25 años, Varones y Mujeres 45 o",'21':"A tiempo parcial determinado (contrato a plazo fijo)",'22':"A Tiempo completo determinado (contrato a plazo fijo)",'23':"Personal no permanente Ley N° 22.248",'24':"Personal de la Construcción Ley N° 22.250",'25':"Empleo público provincial",'26':"Beneficiario de programa de empleo, capacitación y",'27':"Pasantías Decreto N° 1.227/01 / Pasantías Ley N° 26.427 -con obra social-",'28':"Programas Jefes y Jefas de Hogar",'29':"Decreto N° 1.212/03 Aportante Autónomo",'30':"Nuevo Periodo de Prueba Trabajador Discapacitado A",'31':"Trabajador Discapacitado Art. 87 Ley N° 24.013",'32':"Periodo de Prueba Art. 6° Ley N° 25.877.",'33':"Periodo de Prueba Art. 6° Ley N° 25.877 Beneficiar",'34':"Periodo de Prueba Art. 6° Ley N° 25.877. Art. 34 L",'35':"Periodo de Prueba Art. 6° Ley N° 25.877. Art. 34.",'36':"Periodo de Prueba Art. 6° Ley N° 25.877.Trabajador",'37':"Periodo de Prueba Art. 6° Ley N° 25.877. Trabajado",'38':"Puesto Nuevo Art. 6° Ley N° 25.877.",'39':"Puesto Nuevo Art. 6° Ley N° 25.877. Beneficiarios",'40':"Puesto Nuevo Art. 6° Ley N° 25.877. Art. 34 Ley N°",'41':"Puesto Nuevo Art. 6° Ley N° 25.877. Art. 34 Ley N°",'42':"Puesto Nuevo Art. 6° Ley N° 25.877.Trabajador Disc",'43':"Puesto Nuevo Art. 6° Ley N° 25.877. Trabajador Dis",'44':"Changa Solidaria. CCT 62/75",'45':"Personal no permanente hoteles CCT 362/03 Art. 68",'46':"Planta transitoria Administración Pública Nacional",'47':"Representación gremial",'48':"Art.4° Ley N° 24.241 Traslado temporario desde el e",'49':"Directores - empleado SA con Obra Social y LRT",'50':"Contrato Modalidad Promovida. Reducción 50%",'51':"Pasantías Ley N° 26.427 -con obra social- benefici",'59':"Taller Protegido de Producción Ley 26816, art. 2° punto 2",'60':"Taller Protegido Especial para el Empleo (TPEE) Ley 26816, art. 2° punto1",'61':"Actividad Actoral Ley 27.203- c/Obra Social",'62':"Actividad Actoral Ley 27.203- s/Obra Social",'63':"Acciones de Entrenamiento para el Trabajo - Res 1107/2022",'95':"Planes Ministerio de Trabajo",'96':"Plan Trabajo por San Luis Ley N° 5.411/03",'97':"Programa Trabajo para jóvenes tucumanos",'98':"BONUS 2da Oportunidad",'99':"LRT (Directores SA, municipios, org, cent y descen",'100':"Contrato Modalidad Promovida. Reducción 100%",'102':"Personal permanente discontinuo con ART",'110':"Trabajo permanente prestación continua",'111':"Trabajo temporario Ley N° 26.727",'112':"Trabajo permanente discontinuo",'113':"Trabajo por equipo o cuadrilla familiar",'114':"Trabajo temporario con Reducción",'115':"Trabajo permanente discontinuo con Reducción",'201':"Puesto nuevo Art. 16 Ley N° 26.476 - beneficio pri",'202':"Puesto nuevo Art. 16 Ley N° 26.476 Trabajador disc",'203':"Puesto nuevo Art. 16 Ley N° 26.476 Trabajador disc",'204':"Puesto nuevo Art. 16 Ley N° 26.476 meses 13 a 24 -",'205':"Puesto nuevo Art. 16 Ley N° 26.476 Trabajador disc",'206':"Puesto nuevo Art. 16 Ley N° 26.476 Trabajador disc",'211':"Art. 11 inc. b Ley N° 26.476 Regularización person",'212':"Art. 11 inc. b Ley N° 26.476. Regularización perso",'213':"Art. 11 inc. b Ley N° 26.476. Regularización perso",'221':"Art. 12 Ley N° 26.476 Regularización personal no r",'222':"Art. 12 Ley N° 26.476 Regularización personal no r",'223':"Art. 12 Ley N° 26.476 Regularización personal no r",'301':"Art. 19 Ley 26940. Tiempo indeterminado",'302':"Art. 19 Ley 26940. Trabajador disc. art. 34",'303':"Art. 19 Ley 26940. Trabajador disc. art. 87",'304':"Art. 19 Ley 26940. Tiempo parcial. Art. 92",'305':"Art. 19 Ley 26940. Trabajador disc. art. 34",'306':"Art. 19 Ley 26940. Trabajador disc. art. 87",'307':"Art. 24 Ley 26940. Hasta 15 empleados. 12 meses.",'308':"Art. 24 Ley 26940. H/15 emp. 12 meses. Art. 34",'309':"Art. 24 Ley 26940. H/15 emp. 12 meses. Art. 87",'310':"Art. 24 Ley 26940. Hasta 15 empleados. Mes 13 a 24",'311':"Art. 24 Ley 26940. 15 emp. Mes 13 a 24. Art.34",'312':"Art. 24 Ley 26940. 15 emp. Mes 13 a 24. Art.87",'313':"Art. 24 Ley 26940. 16 a 80 empleados.",'314':"Art. 24 Ley 26940. 16 a 80 empleados. Disc. Art.34",'315':"Art. 24 Ley 26940. 16 a 80 empleados. Disc. Art.87",'401':"Puesto nuevo Art. 2 inc a Dto. 191/2021 12 meses",'404':"Puesto nuevo Art. 2 inc d Dto. 191/2021 12 meses",'407':"Tiempo parc Art. 2 inc a Dto. 191/2021 12 meses",'410':"Tiempo parc Art. 2 inc d Dto. 191/2021 12 meses",'413':"Disc Ley 24013 Nue Art. 2 inc a Dto. 191/2021 12 m",'414':"Disc Ley 24013 Nue Art. 2 inc d Dto. 191/2021 12",'415':"Disc Ley 24013 TP Art. 2 inc a Dto. 191/2021 12 m",'416':"Disc Ley 24013 TP Art. 2 inc d Dto. 191/2021 12",'501':"Puesto Nuevo Art 1 inc. a. Decreto 493/2021",'502':"Puesto Nuevo Art 1 inc. b. Decreto 493/2021",'503':"Tiempo parcial. Puesto Nuevo Art 1 inc. a. Dec 493/2021",'504':"Tiempo parcial. Puesto Nuevo Art 1 inc. b. Dec 493/2021",'505':"Discapacitado Ley 24.013 y Puesto nuevo Art 1 inc. a Decreto 493/2021",'506':"Discapacitado Ley 24.013 y Tiempo parcial Puesto Nuevo Art 1 inc. a. Decreto 493/2021",'507':"Trabajo permanente prestación continua Ley 26727. Puesto Nuevo Art 1 inc. a. Decreto 493/2021",'508':"Trabajo permanente prestación continua Ley 26727. Puesto Nuevo Art 1 inc. b. Decreto 493/2021",'509':"Trabajo permanente discontinuo ley 26727. Puesto Nuevo Art 1 inc. a. Decreto 493/2021",'510':"Trabajo permanente discontinuo ley 26727. Puesto Nuevo Art 1 inc. b. Decreto 493/2021",'511':"Personal de la Construcción L22250 Puesto Nuevo Art 1 inc. a. Decreto 493/2021",'512':"Personal de la Construcción L22250 Puesto Nuevo Art 1 inc. b. Decreto 493/2021",'601':"Contrato por plazo indeterminado a tiempo completo (art 90 Ley 20744) Art 2 Decreto 551/2022. Reduccion 100%",'602':"Contrato por plazo indeterminado a tiempo parcial (art 90 y art 92 Ley 20744) Art 2 Decreto 551/2022. Reduccion 50%",'603':"Contrato de trabajo a plazo fijo a tiempo completo ( art 93 Ley 20744) Art 2 Decreto 551/2022. Reduccion 100%",'604':"Contrato de trabajo a plazo fijo a tiempo parcial ( art 92 y art 93 Ley 20744) Art 2 Decreto 551/2022. Reduccion 50%",'605':"Contrato trabajo de temporada a tiempo completo ( art 96 Ley 20744) Art 2 Decreto 551/2022. Reduccion 100%",'606':"Contrato trabajo de temporada a tiempo parcial ( art 92 y art 96 Ley 20744) Art 2 Decreto 551/2022 Reduccion 50%",'607':"Contrato de trabajo agrario permanente prestación continua a tiempo completo (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 100%",'608':"Contrato de trabajo agrario permanente prestación continua a tiempo parcial (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 50%",'609':"Contrato de trabajo agrario permanente discontinuo a tiempo completo (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 100%",'610':"Contrato de trabajo agrario permanente discontinuo a tiempo parcial (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 50%",'611':"Contrato de trabajo agrario de temporada a tiempo completo (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 100%",'612':"Contrato de trabajo agrario de temporada a tiempo parcial (Ley 26727). Puesto Nuevo Art 2 Decreto 551/2022 Reduccion 50%",'613':"Personal de la Construcción a tiempo completo (Ley 22250) Puesto Nuevo Art 2. Decreto 551/2022 Reduccion 100%",'614':"Personal de la Construcción a tiempo parcial (Ley 22250 y art 92 Ley 20744) Puesto Nuevo Art 2. Decreto 551/2022 Reduccion 50%",'701':"Regularización personal no registrado. Art 77 Ley 27.742",'702':"Regularización personal no registrado. Art 77 Ley 27.742. Micro y Pequeñas Empresas, y entidades sin fines de lucro",'703':"Regularización personal no registrado. Art 77 Ley 27.742. Medianas Empresas Tramo 1 y 2",'704':"Regularización personal no registrado. Art. 169 - Ley 27.802. Micro y Pequeñas Empresas. Entidades sin fines de lucro.",'705':"Regularización personal no registrado. Art. 169 - Ley 27.802. Medianas Empresas Tramo 1 y 2.",'706':"Regularización personal no registrado. Art. 169 - Ley 27.802. Demás empleadores.",'710':"Régimen de Incentivo para la Formalización Laboral - Ley 27.802",'984':"CCG foresto industrial del Chaco",'985':"CCG Vitivinícola de Neuquén",'987':"CCG Vitivinícola de La Rioja",'988':"CCL Limon Tuc, Salta, Jujuy",'989':"CCG Tabaco Salta",'990':"CCG Tabaco Jujuy",'991':"CCG Vitivinícola de Río Negro",'992':"CCG Multiproducto del Chaco",'994':"CCG Yerba Mate Misiones y Corrientes",'995':"CCG Vitivinícola de San Juan",'996':"CCG Vitivinícola de Mendoza",'997':"CCG forestal del Chaco",'998':"CCG tabaco Virginia del Chaco",'999':"Art. 11 Ley N° 26.476.Trabajador registrado. Recti"},
   condicion:{
     '0':'Jubilado Dto. 894/01 y/o Dto. 2288/02',
     '1':'Servicios comunes, mayor de 18 años',
     '2':'Jubilado',
     '3':'Menor',
     '5':'Servicios diferenciados, mayor de 18 años',
+    '14':'Jubilado - Docentes universitarios. Docentes e investigadores científ./tecnológ.',
   },
   actividad:{
+    '15':'Directores de SA, municipios, organismos centralizados y descentralizados, empresas mixtas',
+    '30':'AFA Decreto N° 1212/03. Aportante autónomo',
     '49':'Actividades no clasificadas',
+    '134':'Régimen nacional sin obra social nacional - Sector Salud Dcto. 34/2021 - Dcto. 242/2021',
   },
   zona:{
     '1':'Capital Federal',
