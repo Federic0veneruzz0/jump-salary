@@ -227,7 +227,7 @@ tr:last-child td{border-bottom:none;}
     </div>
     <div id="login-step-primer" style="display:none;">
       <div class="login-title">Creá tu contraseña</div>
-      <div class="login-sub">Elegí una contraseña para los próximos ingresos. El email es opcional pero te lo recomendamos para poder recuperar tu contraseña si la olvidás.</div>
+      <div class="login-sub">Elegí una contraseña para los próximos ingresos y cargá tu email: lo usamos para que puedas recuperar la contraseña si la olvidás.</div>
       <div id="primer-err" class="err" style="display:none;"></div>
       <div class="field">
         <label>Nueva contraseña</label>
@@ -1412,9 +1412,15 @@ async function doPrimerAcceso(){
   // Asegurar que haya sesión activa antes de reclamar la cuenta — signUp no
   // siempre deja logueado (depende de si Supabase pide confirmar el email).
   let sesionActiva=!!data.session;
+  let loginErr=null;
   if(!sesionActiva){
-    const{error:loginErr}=await sb.auth.signInWithPassword({email,password:pass});
+    ({error:loginErr}=await sb.auth.signInWithPassword({email,password:pass}));
     sesionActiva=!loginErr;
+  }
+  // Supabase no avisa si el mail ya existía: si la contraseña no coincide, lo decimos
+  if(!sesionActiva&&loginErr&&/invalid/i.test(loginErr.message)&&!(data?.user?.identities?.length)){
+    showErr('primer-err','Ese mail ya tiene una cuenta creada con otra contraseña. Usá la misma contraseña que pusiste la primera vez, o pedile al contador que la reinicie.');
+    return;
   }
   if(!sesionActiva){
     showErr('primer-err','Te enviamos un mail a '+email+' para confirmar la dirección. Abrí el link y después volvé a entrar con tu CUIT/CUIL y DNI, y cargá el MISMO mail y la MISMA contraseña: ahí se termina de activar tu cuenta.');
@@ -1715,7 +1721,7 @@ function navTo(pageId,clickedEl){
   // Cargar datos según la página
   if(pageId==='page-admin-estudios') cargarEstudios();
   if(pageId==='page-admin-metricas') cargarMetricasAdmin();
-  if(pageId==='page-recibos-contador') cargarRecibosContador();
+  if(pageId==='page-recibos-contador'){cargarRecibosContador();_refrescarPreparacionSiVisible();}
   if(pageId==='page-dashboard') cargarDashboardContador();
   if(pageId==='page-empleados') cargarEmpleados();
   if(pageId==='page-contribuciones') cargarContribuciones();
@@ -1756,6 +1762,8 @@ async function impersonarEstudio(estudioId, estudioNombre){
   document.getElementById('topbar-empresa-selector').style.display='block';
   empresaActivaId=null;
   limpiarSeleccion();
+  // Que no quede a la vista la lista "En preparación" de otro estudio
+  const tPrep=document.getElementById('tabla-preparacion');if(tPrep)tPrep.innerHTML='';
 
   // Mostrar botón de volver
   document.getElementById('btn-volver-admin').style.display='inline-block';
@@ -1769,6 +1777,7 @@ async function impersonarEstudio(estudioId, estudioNombre){
 }
 
 async function volverAdminPlataforma(){
+  {const tPrep=document.getElementById('tabla-preparacion');if(tPrep)tPrep.innerHTML='';}
   if(!adminOriginal) return;
 
   // Restaurar usuario original
@@ -2112,7 +2121,7 @@ async function cambiarEmpresaActiva(empId){
   if(!paginaActiva)return;
   const pageId=paginaActiva.id;
   if(pageId==='page-dashboard') await cargarDashboardContador();
-  else if(pageId==='page-recibos-contador') await cargarRecibosContador();
+  else if(pageId==='page-recibos-contador'){await cargarRecibosContador();_refrescarPreparacionSiVisible();}
   else if(pageId==='page-empleados') await cargarEmpleados();
   else if(pageId==='page-contribuciones') await cargarContribuciones();
   else if(pageId==='page-conceptos') await cargarConceptosEmpresa(empId);
@@ -4897,12 +4906,19 @@ function mostrarVistaRecibos(vista){
     preparacion.style.display='block';
     btnEmitidos.className='btn-sm btn-outline';btnEmitidos.style.background='';btnEmitidos.style.color='';
     btnPreparacion.className='btn-sm';btnPreparacion.style.background='var(--navy2)';btnPreparacion.style.color='#fff';
+    if(empresaActivaId)cargarRecibosPreparacion();
   } else {
     emitidos.style.display='block';
     preparacion.style.display='none';
     btnPreparacion.className='btn-sm btn-outline';btnPreparacion.style.background='';btnPreparacion.style.color='';
     btnEmitidos.className='btn-sm';btnEmitidos.style.background='var(--navy2)';btnEmitidos.style.color='#fff';
   }
+}
+
+// Si la vista "En preparación" está abierta, la recarga para la empresa activa
+function _refrescarPreparacionSiVisible(){
+  const prep=document.getElementById('recibos-preparacion-container');
+  if(prep&&prep.style.display!=='none'&&empresaActivaId)cargarRecibosPreparacion();
 }
 
 async function cargarRecibosPreparacion(){
