@@ -1394,8 +1394,19 @@ async function doPrimerAcceso(){
   const cuit=currentUser.cuit_cuil;
   const dniConfirmado=cuit.slice(2,10);
 
-  // Crear usuario en Supabase Auth
-  const{data,error}=await sb.auth.signUp({email,password:pass});
+  // Crear usuario en Supabase Auth. Si ya existe (p. ej. volvió después de confirmar
+  // el mail), se entra con ese mail y contraseña y se termina de activar la cuenta.
+  let{data,error}=await sb.auth.signUp({email,password:pass,options:{emailRedirectTo:location.origin}});
+  if(error&&/already|registered|exists/i.test(error.message)){
+    const{data:dIn,error:eIn}=await sb.auth.signInWithPassword({email,password:pass});
+    if(eIn){
+      showErr('primer-err',/confirm/i.test(eIn.message)
+        ?'Todavía no confirmaste el mail. Abrí el link que te llegó a '+email+' y después volvé a entrar con tu CUIT/CUIL y DNI.'
+        :'Ese mail ya tiene una cuenta con otra contraseña. Usá la misma contraseña que pusiste la primera vez.');
+      return;
+    }
+    data=dIn;error=null;
+  }
   if(error){showErr('primer-err','Error al crear cuenta: '+error.message);return;}
 
   // Asegurar que haya sesión activa antes de reclamar la cuenta — signUp no
@@ -1406,7 +1417,7 @@ async function doPrimerAcceso(){
     sesionActiva=!loginErr;
   }
   if(!sesionActiva){
-    showErr('primer-err','Creamos tu cuenta, pero tu proveedor de email requiere que confirmes el correo antes de poder entrar. Revisá tu casilla ('+email+') y volvé a intentar el login después.');
+    showErr('primer-err','Te enviamos un mail a '+email+' para confirmar la dirección. Abrí el link y después volvé a entrar con tu CUIT/CUIL y DNI, y cargá el MISMO mail y la MISMA contraseña: ahí se termina de activar tu cuenta.');
     return;
   }
 
