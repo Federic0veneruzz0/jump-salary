@@ -548,6 +548,7 @@ tr:last-child td{border-bottom:none;}
               <div class="field"><label>FFEP ($)</label><input type="number" id="c-ffep" step="0.01" style="width:100%;padding:10px 14px;border:1.5px solid var(--border);border-radius:var(--radius);"></div>
             </div>
           </div>
+          <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:0 0 14px;cursor:pointer;text-transform:none;letter-spacing:normal;font-weight:400;"><input type="checkbox" id="c-pluri-exime" onchange="guardarPluriExime(this.checked)" style="width:16px;height:16px;margin:2px 0 0;"> <span>Pluriempleo: en media jornada con otro empleo acreditado, la obra social se aporta sobre lo que cobra (sin completar a jornada completa).<br><span style="font-size:11px;color:var(--text3);">Sin tildar = se aporta sobre la jornada completa (art. 92 ter inc. 4, criterio del Consejo). No hay norma expresa: queda a criterio de la empresa.</span></span></label>
           <button class="btn btn-primary" onclick="guardarContribuciones()" style="width:auto;padding:10px 28px;">Guardar configuración</button>
           <div id="contrib-msg" style="margin-top:12px;display:none;"></div>
 
@@ -951,7 +952,7 @@ tr:last-child td{border-bottom:none;}
           </label>
           <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:normal;font-size:13px;font-weight:400;color:var(--text);cursor:pointer;margin-top:6px;">
             <input type="checkbox" id="legajo-pluriempleo" style="width:16px;height:16px;margin:0;">
-            Pluriempleo (media jornada con otro empleo: obra social sobre lo que cobra, sin completar a jornada completa)
+            Pluriempleo (si la empresa lo configuró en Contribuciones, la obra social va sobre lo que cobra, sin completar a jornada completa)
           </label>
         </div>
       </div>
@@ -1849,7 +1850,25 @@ async function cargarContribuciones(){
     document.getElementById('c-svc').value=cfg.SVC||0;
     document.getElementById('c-ffep').value=cfg.FFEP||0;
   }
+  const chk=document.getElementById('c-pluri-exime');
+  if(chk){const{data:e}=await sb.from('empresas').select('pluriempleo_exime').eq('id',empId).maybeSingle();chk.checked=!!e?.pluriempleo_exime;}
   await cargarContribucionesExtra(empId);
+}
+const _cachePluriExime={};
+async function _pluriExime(empId){
+  empId=empId||empresaActivaId;if(!empId)return false;
+  if(_cachePluriExime[empId]===undefined){
+    const{data:e,error}=await sb.from('empresas').select('pluriempleo_exime').eq('id',empId).maybeSingle();
+    _cachePluriExime[empId]=!error&&!!e?.pluriempleo_exime;
+  }
+  return _cachePluriExime[empId];
+}
+async function guardarPluriExime(v){
+  const empId=document.getElementById('select-empresa-contrib')?.value||empresaActivaId;
+  if(!empId)return;
+  const{error}=await sb.from('empresas').update({pluriempleo_exime:v}).eq('id',empId);
+  if(error){alert('No se pudo guardar (¿falta la columna pluriempleo_exime en empresas?): '+error.message);document.getElementById('c-pluri-exime').checked=!v;return;}
+  _cachePluriExime[empId]=v;
 }
 
 async function cargarContribucionesExtra(empId){
@@ -5847,7 +5866,7 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
     // Fuera de convenio (sin categoría del convenio) no aplica.
     if(conv?.motor==='utedyc'){
       const hl=leg.horas_mensuales!=null?Number(leg.horas_mensuales):null;
-      if(cat&&hl!=null&&hl<176*2/3&&!conv.fuera_de_convenio&&!leg.pluriempleo){
+      if(cat&&hl!=null&&hl<176*2/3&&!conv.fuera_de_convenio&&!(leg.pluriempleo&&await _pluriExime())){
         const e=await ctx.escala(cat.id,mejorMes+'-01');
         if(e?.basico!=null){
           const b=Number(e.basico);
@@ -5855,7 +5874,7 @@ async function _calcularSACEmpleado(ctx,empleadoId,fechaIngreso,leg){
           baseOS=r2(jc*1.10/2*factor);
         }
       }
-    } else if(media&&cat&&!conv.fuera_de_convenio&&!leg.pluriempleo){
+    } else if(media&&cat&&!conv.fuera_de_convenio&&!(leg.pluriempleo&&await _pluriExime())){
       const iso=mejorMes+'-01';
       const eqId=_equivalenteCompleta(cat,await ctx.catsConv(conv.id));
       const escEq=eqId?await ctx.escala(eqId,iso):null;
@@ -6126,7 +6145,7 @@ async function _motorComun({periodo,mp,emp,leg,faltasInj,avisos}){
 // 3 antigüedad = 1 % × años (art. 12 a) sobre 1 o 2. 5 premio/presentismo 10 % (art. 12 b),
 // se pierde con faltas injustificadas o tardanzas (las justificadas no lo afectan).
 // Aportes 11/3/3; obra social a tiempo parcial sobre la jornada completa (art. 27 y 92 ter LCT)
-// salvo pluriempleo/unificación; sindicato 2 % solidario (art. 24) o 2,5 % cuota afiliado (art. 23).
+// con pluriempleo según la configuración de la empresa; sindicato 2 % solidario (art. 24) o 2,5 % cuota afiliado (art. 23).
 async function _motorUtedyc({periodo,mp,emp,leg,conv,cat,esc,tasas,faltasInj,pierdePres,avisos}){
   const estado=document.getElementById('plantilla-estado');
   const r2=v=>Math.round(v*100)/100;
@@ -6185,7 +6204,7 @@ async function _motorUtedyc({periodo,mp,emp,leg,conv,cat,esc,tasas,faltasInj,pie
   else{
     pct('201',11);pct('202',3);
     const parcialJornada=porHora&&horasLeg!=null&&horasLeg<176*2/3;
-    if(parcialJornada&&!leg.pluriempleo&&!conv.fuera_de_convenio){
+    if(parcialJornada&&!conv.fuera_de_convenio&&!(leg.pluriempleo&&await _pluriExime())){
       baseOS=r2(basicoMensualJC*1.10); // básico + presentismo de jornada completa
       _plantillaBaseObraSocial=baseOS;
       pct('203',3,'legajo_os',{base_monto:baseOS,cantidad:parcial?diasTrab:null});
@@ -6333,7 +6352,7 @@ async function calcularDesdeConvenio(){
     const tieneOSGremio=!!osGremio&&osEmpleado===osGremio;
     // Art. 92 ter inc. 4 LCT: a tiempo parcial, la obra social se calcula como la de un
     // trabajador de tiempo completo de su categoría, cualquiera sea la obra social elegida.
-    const reglaOS=media&&!conv.fuera_de_convenio&&!leg.pluriempleo; // pluriempleo: sin completar a jornada completa
+    const reglaOS=media&&!conv.fuera_de_convenio&&!(leg.pluriempleo&&await _pluriExime()); // pluriempleo: según configuración de la empresa
     if(reglaOS){
       // Base del mes: la cargada a mano en la escala; si no, la automática
       // (ingreso conformado de la categoría de jornada completa equivalente + AIS completa);
