@@ -464,6 +464,7 @@ tr:last-child td{border-bottom:none;}
               </select>
               <button class="btn-sm btn-outline" onclick="abrirModalListado(false)">📋 Generar listado</button>
               <button class="btn-sm btn-gold" onclick="exportarLSD()">⬇️ Libro de Sueldo Digital (.txt)</button>
+              <button class="btn-sm btn-outline" onclick="abrirListadoSindicato()">📊 Listado sindicato</button>
             </div>
           </div>
           <div id="tabla-recibos-contador"><div class="loading">Cargando...</div></div>
@@ -1568,6 +1569,102 @@ async function _ajustarContribucionesATipo(empId,tipo){
   if(!confirm(`Las contribuciones de la empresa no coinciden con el tipo de empleador ${tipo}.\n\nActual: ${actual}\nCorrecto: SIPA ${al.SIPA} · PAMI ${al.PAMI} · FNE ${al.FNE} · AAFF ${al.AAFF} (total ${(al.SIPA+al.PAMI+al.FNE+al.AAFF).toFixed(2)} %)\n\n¿Corregirlas? (El costo empleador de los recibos se recalcula solo.)`))return;
   const r=cfg?await sb.from('contribuciones_empresa').update(al).eq('empresa_id',empId):await sb.from('contribuciones_empresa').insert({empresa_id:empId,...al,'Obra Social':6,LRT:0,SVC:0,FFEP:0});
   if(r.error)alert('No se pudieron corregir: '+r.error.message);
+}
+// ===== Listado mensual para liquidar sindicato (Maestranza u otro convenio) =====
+// Sueldo total = remunerativo + no remunerativo − descuentos (100-199)
+// Base sindicato = remunerativo − descuentos rem. + asignación no remunerativa con aporte (416 − su descuento)
+// Aporte OS = 203 + 221, solo si el empleado tiene la obra social del gremio; si no, 0
+let _listadoSind=null;
+async function abrirListadoSindicato(){
+  if(!empresaActivaId){alert('Elegí una empresa arriba.');return;}
+  const periodoSel=document.getElementById('filtro-periodo-rec')?.value;
+  if(!periodoSel){alert('Elegí el período en el filtro de períodos.');return;}
+  const iso=normPeriodo(periodoSel);
+  const{data:convs}=await sb.from('convenios_colectivos').select('nombre,obra_social_gremio,fuera_de_convenio,motor').order('nombre');
+  const lista=(convs||[]).filter(c=>!c.fuera_de_convenio);
+  const def=(lista.find(c=>/maestranza/i.test(c.nombre))||lista[0])?.nombre||'';
+  let m=document.getElementById('modal-sind');
+  if(!m){m=document.createElement('div');m.className='modal-overlay';m.id='modal-sind';document.body.appendChild(m);}
+  m.innerHTML=`<div class="modal" style="max-width:1100px;width:96vw;">
+    <div class="modal-title">Listado para sindicato · ${iso.slice(5)}/${iso.slice(0,4)}</div>
+    <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:10px;">
+      <div class="field" style="margin:0;"><label>Convenio</label><select id="sind-conv" onchange="cargarListadoSindicato('${iso}')">${lista.map(c=>`<option${c.nombre===def?' selected':''}>${c.nombre}</option>`).join('')}</select></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer;"><input type="checkbox" id="sind-borr" checked onchange="cargarListadoSindicato('${iso}')" style="width:15px;height:15px;margin:0;"> Incluir borradores</label>
+      <button class="btn-sm btn-success" onclick="descargarListadoSindicato()">⬇️ Excel</button>
+    </div>
+    <div id="sind-tabla" style="max-height:60vh;overflow:auto;font-size:12px;">Cargando…</div>
+    <div class="modal-actions"><button class="btn-sm btn-outline" style="flex:1;" onclick="cerrarModal('modal-sind')">Cerrar</button></div>
+  </div>`;
+  abrirModal('modal-sind');
+  await cargarListadoSindicato(iso);
+}
+async function cargarListadoSindicato(iso){
+  const cont=document.getElementById('sind-tabla');cont.textContent='Cargando…';
+  const convNom=document.getElementById('sind-conv').value;
+  const borr=document.getElementById('sind-borr').checked;
+  try{
+    const{data:conv}=await sb.from('convenios_colectivos').select('nombre,obra_social_gremio').eq('nombre',convNom).limit(1).maybeSingle();
+    const osGre=conv?.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
+    let q=sb.from('recibos').select('empleado_id,estado,datos_json,empleados(nombre,cuil)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
+    q=borr?q.in('estado',['publicado','borrador']):q.eq('estado','publicado');
+    const{data:recs,error}=await q;if(error)throw error;
+    const ids=[...new Set((recs||[]).map(r=>r.empleado_id))];
+    const{data:legs}=ids.length?await sb.from('legajo_empleado').select('empleado_id,convenio,obra_social,numero_legajo').in('empleado_id',ids):{data:[]};
+    const legPor={};legs?.forEach(l=>legPor[l.empleado_id]=l);
+    const{data:propios}=await sb.from('conceptos_empresa').select('codigo,nombre,tipo,calculo,porcentaje,base_codigo').eq('empresa_id',empresaActivaId);
+    const mapP={};propios?.forEach(c=>mapP[c.codigo]=c);
+    const r2=v=>Math.round(v*100)/100;
+    const por={};
+    for(const r of recs||[]){
+      const leg=legPor[r.empleado_id]||{};
+      if(leg.convenio!==convNom)continue;
+      const f=por[r.empleado_id]||(por[r.empleado_id]={legajo:leg.numero_legajo||'',nombre:r.empleados?.nombre||'',cuil:r.empleados?.cuil||'',
+        tieneOS:!!osGre&&normalizarTexto(resolverNombreObraSocial(leg.obra_social||''))===osGre,os:leg.obra_social||'',
+        rem:0,norem:0,descRem:0,descNoRem:0,nr416:0,ap203:0,ap221:0,c206:0,borrador:false});
+      if(r.estado==='borrador')f.borrador=true;
+      extraerConceptos(r.datos_json||{},mapP).forEach(c=>{
+        const k=String(c.cod),v=Number(c.importe)||0,n=+k;
+        if(c.tipo==='rem')f.rem+=v;
+        else if(c.tipo==='norem'){f.norem+=v;if(k==='416')f.nr416+=v;}
+        else if(c.tipo==='ded_rem')f.descRem+=v;
+        else if(c.tipo==='ded'&&n>=100&&n<200)f.descNoRem+=v;
+        if(k==='203')f.ap203+=v;if(k==='221')f.ap221+=v;if(k==='206')f.c206+=v;
+      });
+    }
+    const filas=Object.values(por).sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(f=>{
+      const desc=r2(f.descRem+f.descNoRem);
+      const total=r2(f.rem+f.norem-desc);
+      const baseSind=r2(f.rem-f.descRem+Math.max(0,f.nr416-f.descNoRem));
+      const os=f.tieneOS?r2(f.ap203+f.ap221):0;
+      return{...f,rem:r2(f.rem),norem:r2(f.norem),desc,total,baseSind,osImp:os,c206:r2(f.c206)};
+    });
+    _listadoSind={iso,conv:convNom,osGre:conv?.obra_social_gremio||'',filas};
+    if(!filas.length){cont.innerHTML='<div style="color:var(--text3);">No hay recibos de empleados de este convenio en el período.</div>';return;}
+    const tot=k=>r2(filas.reduce((a,f)=>a+f[k],0));
+    const td=v=>`<td style="text-align:right;white-space:nowrap;">${mon(v)}</td>`;
+    cont.innerHTML=`<div style="color:var(--text3);margin-bottom:6px;">Obra social del gremio: ${conv?.obra_social_gremio||'<b style="color:var(--danger)">no configurada en Convenios</b>'} · ${filas.length} empleados</div>
+    <table><thead><tr><th>Leg.</th><th>Empleado</th><th>Remunerativo</th><th>No rem.</th><th>Descuentos</th><th>Sueldo total</th><th>Base sindicato</th><th>Aporte OS gremio</th><th>Cuota sindical (206)</th></tr></thead><tbody>
+    ${filas.map(f=>`<tr><td>${f.legajo}</td><td>${f.nombre}${f.borrador?' <span style="font-size:10px;color:var(--text3);">(borrador)</span>':''}</td>${td(f.rem)}${td(f.norem)}${td(f.desc)}${td(f.total)}${td(f.baseSind)}${td(f.osImp)}${td(f.c206)}</tr>`).join('')}
+    <tr style="font-weight:600;"><td></td><td>Totales</td>${td(tot('rem'))}${td(tot('norem'))}${td(tot('desc'))}${td(tot('total'))}${td(tot('baseSind'))}${td(tot('osImp'))}${td(tot('c206'))}</tr>
+    </tbody></table>`;
+  }catch(e){cont.innerHTML=`<div class="err">Error: ${e.message||e}</div>`;}
+}
+async function descargarListadoSindicato(){
+  const L=_listadoSind;if(!L?.filas?.length){alert('No hay datos para descargar.');return;}
+  if(!window.XLSX){
+    await new Promise((ok,mal)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';sc.onload=ok;sc.onerror=()=>mal(new Error('no se pudo cargar el generador de Excel'));document.head.appendChild(sc);}).catch(e=>alert(e.message));
+    if(!window.XLSX)return;
+  }
+  const enc=['Legajo','Empleado','CUIL','Obra social','Remunerativo','No remunerativo','Descuentos','Sueldo total','Base sindicato','Aporte OS gremio','Cuota sindical (206)','Estado'];
+  const filas=L.filas.map(f=>[f.legajo,f.nombre,f.cuil,f.os,f.rem,f.norem,f.desc,f.total,f.baseSind,f.osImp,f.c206,f.borrador?'borrador':'publicado']);
+  const r2=v=>Math.round(v*100)/100;
+  const t=i=>r2(filas.reduce((a,f)=>a+(+f[i]||0),0));
+  filas.push(['','TOTALES','','',t(4),t(5),t(6),t(7),t(8),t(9),t(10),'']);
+  const ws=XLSX.utils.aoa_to_sheet([enc,...filas]);
+  ws['!cols']=[{wch:8},{wch:34},{wch:13},{wch:12},{wch:14},{wch:14},{wch:13},{wch:14},{wch:14},{wch:14},{wch:14},{wch:10}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'Sindicato');
+  XLSX.writeFile(wb,`Sindicato ${L.conv.replace(/[^\w ]+/g,'').trim()} ${L.iso}.xlsx`);
 }
 async function exportarLSD(){
   if(!empresaActivaId){alert('Elegí una empresa arriba.');return;}
