@@ -1641,7 +1641,7 @@ async function cargarListadoSindicato(iso){
       const desc=r2(f.descRem+f.descNoRem);
       const total=r2(f.rem+f.norem-desc);
       const baseSind=r2(f.rem-f.descRem+Math.max(0,f.nr416-f.descNoRem));
-      const os=f.tieneOS?r2(f.ap203+f.ap221):0;
+      const os=f.tieneOS?r2((f.ap203+f.ap221)/0.03):0; // remuneración imponible OS (base sobre la que se retuvo el 3 %)
       return{...f,rem:r2(f.rem),norem:r2(f.norem),desc,total,baseSind,osImp:os,c206:r2(f.c206)};
     });
     _listadoSind={iso,conv:convNom,osGre:conv?.obra_social_gremio||'',filas};
@@ -1650,7 +1650,7 @@ async function cargarListadoSindicato(iso){
     const td=v=>`<td style="text-align:right;white-space:nowrap;">${mon(v)}</td>`;
     const fmtF=d=>d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):'';
     cont.innerHTML=`<div style="color:var(--text3);margin-bottom:6px;">Obra social del gremio: ${conv?.obra_social_gremio||'<b style="color:var(--danger)">no configurada en Convenios</b>'} · ${filas.length} empleados</div>
-    <table><thead><tr><th>Leg.</th><th>Empleado</th><th>Ingreso</th><th>Nacimiento</th><th>Egreso</th><th>Remunerativo</th><th>No rem.</th><th>Descuentos</th><th>Sueldo total</th><th>Base sindicato</th><th>Aporte OS gremio</th><th>Cuota sindical (206)</th></tr></thead><tbody>
+    <table><thead><tr><th>Leg.</th><th>Empleado</th><th>Ingreso</th><th>Nacimiento</th><th>Egreso</th><th>Remunerativo</th><th>No rem.</th><th>Descuentos</th><th>Remuneración total</th><th>Remuneración SOM</th><th>Rem. imponible OS</th><th>Cuota sindical (206)</th></tr></thead><tbody>
     ${filas.map(f=>`<tr><td>${f.legajo}</td><td>${f.nombre}${f.borrador?' <span style="font-size:10px;color:var(--text3);">(borrador)</span>':''}</td><td style="white-space:nowrap;">${fmtF(f.ingreso)}</td><td style="white-space:nowrap;">${fmtF(f.nacimiento)}</td><td style="white-space:nowrap;">${fmtF(f.egreso)}${f.final&&!f.egreso?'<span style="color:var(--danger)">falta fecha de baja</span>':''}</td>${td(f.rem)}${td(f.norem)}${td(f.desc)}${td(f.total)}${td(f.baseSind)}${td(f.osImp)}${td(f.c206)}</tr>`).join('')}
     <tr style="font-weight:600;"><td></td><td>Totales</td><td></td><td></td><td></td>${td(tot('rem'))}${td(tot('norem'))}${td(tot('desc'))}${td(tot('total'))}${td(tot('baseSind'))}${td(tot('osImp'))}${td(tot('c206'))}</tr>
     </tbody></table>`;
@@ -1663,7 +1663,7 @@ async function descargarListadoSindicato(){
     if(!window.XLSX)return;
   }
   const fmtF=d=>d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):'';
-  const enc=['Legajo','Empleado','CUIL','Ingreso','Nacimiento','Egreso','Obra social','Remunerativo','No remunerativo','Descuentos','Sueldo total','Base sindicato','Aporte OS gremio','Cuota sindical (206)','Estado'];
+  const enc=['Legajo','Empleado','CUIL','Ingreso','Nacimiento','Egreso','Obra social','Remunerativo','No remunerativo','Descuentos','Remuneración total','Remuneración SOM','Rem. imponible OS','Cuota sindical (206)','Estado'];
   const filas=L.filas.map(f=>[f.legajo,f.nombre,f.cuil,fmtF(f.ingreso),fmtF(f.nacimiento),fmtF(f.egreso),f.os,f.rem,f.norem,f.desc,f.total,f.baseSind,f.osImp,f.c206,f.borrador?'borrador':'publicado']);
   const r2=v=>Math.round(v*100)/100;
   const t=i=>r2(filas.reduce((a,f)=>a+(+f[i]||0),0));
