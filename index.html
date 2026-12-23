@@ -1641,7 +1641,9 @@ async function cargarListadoSindicato(iso){
       const desc=r2(f.descRem+f.descNoRem);
       const total=r2(f.rem+f.norem-desc);
       const baseSind=r2(f.rem-f.descRem+Math.max(0,f.nr416-f.descNoRem));
-      const os=f.tieneOS?r2((f.ap203+f.ap221)/0.03):0; // remuneración imponible OS (base sobre la que se retuvo el 3 %)
+      // Rem. imponible OS (DDJJ SOM/OSPM): con la OS del gremio, base del 203 + 221 (incluye jornada completa);
+      // con otra obra social, solo la base del 221 (asignación no remunerativa que aporta a la OS del gremio)
+      const os=r2((f.tieneOS?f.ap203+f.ap221:f.ap221)/0.03);
       return{...f,rem:r2(f.rem),norem:r2(f.norem),desc,total,baseSind,osImp:os,c206:r2(f.c206)};
     });
     _listadoSind={iso,conv:convNom,osGre:conv?.obra_social_gremio||'',filas};
