@@ -1704,7 +1704,7 @@ async function exportarLSD(){
     </select></div>
     ${difiere?`<label style="display:flex;gap:6px;align-items:flex-start;font-size:12px;margin:-4px 0 10px;cursor:pointer;"><input type="checkbox" id="lsd-corregir" checked style="width:15px;height:15px;margin:2px 0 0;"> Corregir contribuciones de la empresa a SIPA ${al.SIPA} · PAMI ${al.PAMI} · FNE ${al.FNE} · AAFF ${al.AAFF} (hoy: ${cfg?`${cfg.SIPA} · ${cfg.PAMI} · ${cfg.FNE} · ${cfg.AAFF}`:'sin configurar'})</label>`:''}
     <div class="field"><label>Número de liquidación <span style="font-weight:400;color:var(--text3);font-size:11px;">(mayor que las ya presentadas en ARCA para el período)</span></label><input id="lsd-nro" type="text" value="1"></div>
-    <div class="field"><label>Detracción Ley 27.541 <span style="font-weight:400;color:var(--text3);font-size:11px;">(mes y jornada completos)</span></label><input id="lsd-detr" type="text" value="${fmt(par.detr??7003)}"></div>
+    <div class="field"><label>Detracción Ley 27.541 <span style="font-weight:400;color:var(--text3);font-size:11px;">(mes y jornada completos)</span></label><input id="lsd-detr" type="text" value="${fmt(par.detr!=null&&Math.abs(par.detr-7003.68)>0.001?par.detr:7003)}"></div>
     <div class="field"><label>Base mínima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = no controlar)</span></label><input id="lsd-min" type="text" value="${fmt(par.minimo)}"></div>
     <div class="field"><label>Base máxima imponible ANSES <span style="font-weight:400;color:var(--text3);font-size:11px;">(vacío = sin tope)</span></label><input id="lsd-max" type="text" value="${fmt(par.tope)}"></div>
     <div class="field"><label>Detracciones que corrige ARCA <span style="font-weight:400;color:var(--text3);font-size:11px;">(una por línea: CUIL importe · ej. 20360281230 4692)</span></label><textarea id="lsd-ajustes" rows="3" style="width:100%;font-family:monospace;font-size:12px;">${(par.ajustes||'').replace(/</g,'&lt;')}</textarea></div>
@@ -1821,7 +1821,8 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
       const forma=okCBU?'3':'2';
       l02.push('02'+N(cuil,11)+A(leg.numero_legajo||'',10)+A('',50)+(okCBU?cbu:A('',22))+N(diasTrab!=null&&diasTrab>0&&diasTrab<30?diasTrab:0,3)+A(fecha(fp),8).replace(/ /g,'0')+A('',8)+forma);
       // Registro 04
-      const enCCT=String(leg.cod_modalidad||'').replace(/^0+/,'')==='99'?'0':'1';
+      // Convencionado: según el legajo (fuera de convenio o modalidad 99 = 0)
+      const enCCT=String(leg.cod_modalidad||'').replace(/^0+/,'')==='99'||!leg.convenio||fueraPor[leg.convenio]?'0':'1';
       if(!leg.convenio)avisos.push(`${nombre}: el legajo no tiene convenio cargado`);
       const fi=r0.empleados?.fecha_ingreso||'';
       const dIni=fi.slice(0,7)===iso?+fi.slice(8,10):1;
@@ -1841,6 +1842,8 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
       let difOS=0;
       if(!sinAportes){
         if(baseOS!=null&&baseOS>rem+1)difOS=r2(baseOS-rem);
+        // Media jornada (o 92 ter): todo el aporte de OS va por el 221, sin 203 → base = 221 / 3 %
+        else if(concs['221']?.importe&&!concs['203']?.importe){const bj=r2(concs['221'].importe/0.03);if(bj>rem+1)difOS=r2(bj-rem);}
         else if(concs['221']?.importe&&concs['416']?.importe)difOS=r2(concs['416'].importe);
         else if(baseOSrec&&baseOSrec>rem+1)difOS=r2(baseOSrec-rem);
       }
@@ -1857,7 +1860,8 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
       // Criterio del estudio: detracción completa a todos; solo se reduce cuando la base 10 quedaría debajo del mínimo
       let detrae=0;
       if(!sinAportes&&rem>0){
-        detrae=detr+(sac>0?detr*0.5:0);
+        // Solo SAC (sin sueldo en el período): 50 %; sueldo (con o sin SAC proporcional): detracción completa, como SOS
+        detrae=sac>0&&rem-sac<1?detr*0.5:detr;
         if(minimo!=null)detrae=Math.min(detrae,Math.max(0,rem-minimo));
         detrae=r2(Math.min(detrae,rem));
       }
@@ -1891,7 +1895,7 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
         for(const c of Object.values(concs)){
           if(c.tipo!=='rem')continue;
           if(/^4[12]$/.test(c.cod))sacImp+=c.importe;
-          else if(c.cod==='1'||c.cod==='2'||c.cod==='11')base12+=c.importe;
+          else if(c.cod==='1'||c.cod==='2')base12+=c.importe;
           else adic+=c.importe;
         }
         const dedRem=Object.values(concs).filter(c=>c.tipo==='ded_rem').reduce((a,c)=>a+c.importe,0);
