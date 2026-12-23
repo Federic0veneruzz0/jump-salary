@@ -1604,7 +1604,12 @@ async function cargarListadoSindicato(iso){
   const borr=document.getElementById('sind-borr').checked;
   try{
     const{data:conv}=await sb.from('convenios_colectivos').select('nombre,obra_social_gremio').eq('nombre',convNom).limit(1).maybeSingle();
-    const osGre=conv?.obra_social_gremio?normalizarTexto(resolverNombreObraSocial(conv.obra_social_gremio)):'';
+    // Se compara por código (hay obras sociales con nombre parecido, p. ej. 110404 y 111209)
+    const{data:ossCat}=await sb.from('obras_sociales').select('nombre,codigo');
+    const codOS=v=>{v=String(v||'').trim();if(!v)return'';if(/^\d{1,6}$/.test(v))return v.padStart(6,'0');
+      const n=normalizarTexto(resolverNombreObraSocial(v));const o=(ossCat||[]).find(x=>normalizarTexto(x.nombre||'')===n);
+      return o?.codigo?String(o.codigo).padStart(6,'0'):'n:'+n;};
+    const osGre=conv?.obra_social_gremio?codOS(conv.obra_social_gremio):'';
     let q=sb.from('recibos').select('empleado_id,estado,tipo,datos_json,empleados(nombre,cuil,fecha_ingreso)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
     q=borr?q.in('estado',['publicado','borrador']):q.eq('estado','publicado');
     const{data:recs,error}=await q;if(error)throw error;
@@ -1619,7 +1624,7 @@ async function cargarListadoSindicato(iso){
       const leg=legPor[r.empleado_id]||{};
       if(leg.convenio!==convNom)continue;
       const f=por[r.empleado_id]||(por[r.empleado_id]={legajo:leg.numero_legajo||'',nombre:r.empleados?.nombre||'',cuil:r.empleados?.cuil||'',
-        tieneOS:!!osGre&&normalizarTexto(resolverNombreObraSocial(leg.obra_social||''))===osGre,os:leg.obra_social||'',
+        tieneOS:!!osGre&&codOS(leg.obra_social)===osGre,os:leg.obra_social||'',
         rem:0,norem:0,descRem:0,descNoRem:0,nr416:0,ap203:0,ap221:0,c206:0,borrador:false,final:false,
         ingreso:'',nacimiento:'',egreso:''});
       if(r.estado==='borrador')f.borrador=true;
@@ -1641,9 +1646,9 @@ async function cargarListadoSindicato(iso){
       const desc=r2(f.descRem+f.descNoRem);
       const total=r2(f.rem+f.norem-desc);
       const baseSind=r2(f.rem-f.descRem+Math.max(0,f.nr416-f.descNoRem));
-      // Rem. imponible OS (DDJJ SOM/OSPM): con la OS del gremio, base del 203 + 221 (incluye jornada completa);
-      // con otra obra social, solo la base del 221 (asignación no remunerativa que aporta a la OS del gremio)
-      const os=r2((f.tieneOS?f.ap203+f.ap221:f.ap221)/0.03);
+      // Rem. imponible OS (DDJJ SOM/OSPM): solo con la OS del gremio, base del 203 + 221 (incluye jornada completa).
+      // Con otra obra social va 0 (el no remunerativo aporta al sindicato por el 211, no a la OS).
+      const os=f.tieneOS?r2((f.ap203+f.ap221)/0.03):0;
       return{...f,rem:r2(f.rem),norem:r2(f.norem),desc,total,baseSind,osImp:os,c206:r2(f.c206)};
     });
     _listadoSind={iso,conv:convNom,osGre:conv?.obra_social_gremio||'',filas};
@@ -1706,10 +1711,11 @@ async function exportarLSD(){
     <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="checkbox" id="lsd-borr" style="width:15px;height:15px;margin:0;"> Incluir recibos en borrador</label>
     <div id="lsd-err" class="err" style="display:none;"></div>
     <div class="modal-actions"><button class="btn-sm btn-outline" style="flex:1;" onclick="cerrarModal('modal-lsd')">Cancelar</button><button class="btn-sm btn-success" style="flex:1;" onclick="_exportarLSDConfirmar('${iso}')">⬇️ Generar TXT</button></div>
+    <div style="margin-top:8px;"><button class="btn-sm btn-outline" style="width:100%;" onclick="_exportarLSDConfirmar('${iso}','sicoss')">⬇️ Nómina formato SICOSS (para importar en el sistema de Maestranza)</button></div>
   </div>`;
   abrirModal('modal-lsd');
 }
-async function _exportarLSDConfirmar(iso){
+async function _exportarLSDConfirmar(iso,formato){
   const err=t=>{const e=document.getElementById('lsd-err');e.textContent=t;e.style.display='block';};
   const num=v=>{v=String(v??'').trim();if(!v)return null;const n=parsearNumeroAR(v)??Number(v);return isFinite(n)?n:NaN;};
   const tipoEmp=document.getElementById('lsd-tipo').value;
@@ -1741,9 +1747,10 @@ async function _exportarLSDConfirmar(iso){
   }
   const{data:emp}=await sb.from('empresas').select('id,nombre,cuit').eq('id',empresaActivaId).maybeSingle();
   cerrarModal('modal-lsd');
-  await _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes});
+  await _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes,formato});
 }
-async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes={}}){
+async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,proporJor,ajustes={},formato='lsd'}){
+  const sic=[];
 
   try{
     let q=sb.from('recibos').select('id,empleado_id,tipo,estado,fecha_pago,datos_json,empleados(nombre,cuil,fecha_ingreso)').eq('empresa_id',empresaActivaId).in('periodo',periodoVariantes(iso));
@@ -1874,8 +1881,47 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
         +D(0,15)+D(0,15)+D(base10,15)+D(detrae,15);
       if(l.length!==370)avisos.push(`${nombre}: registro 04 de ${l.length} posiciones (deberían ser 370)`);
       l04.push(l);
+      // Nómina formato SICOSS (importación 36R5/37, 499 posiciones), como la exporta SOS
+      {
+        const I=(v,n)=>{const t=(Math.round(Math.abs(Number(v)||0)*100)/100).toFixed(2).replace('.',',');return t.padStart(n,'0').slice(-n);};
+        const Z=(v,n)=>String(String(v??'').trim().replace(/\D/g,'')||'0').padStart(n,'0').slice(-n);
+        const TF=v=>v?'T':'F';
+        const nom=String(nombre).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z ]/g,' ').replace(/\s+/g,' ').trim().toUpperCase();
+        let sacImp=0,adic=0,base12=0;
+        for(const c of Object.values(concs)){
+          if(c.tipo!=='rem')continue;
+          if(/^4[12]$/.test(c.cod))sacImp+=c.importe;
+          else if(c.cod==='1'||c.cod==='2'||c.cod==='11')base12+=c.importe;
+          else adic+=c.importe;
+        }
+        const dedRem=Object.values(concs).filter(c=>c.tipo==='ded_rem').reduce((a,c)=>a+c.importe,0);
+        sacImp=r2(sacImp);adic=r2(adic);
+        const sueldoAd=r2(rem-sacImp-adic);
+        const rem4=sinAportes?b:r2(b+difOS);
+        const apAdOSsic=rem4>b+0.5?r2(rem4*0.03):0;
+        const sitTxt=Z(leg.situacion_revista_codigo||'1',2);
+        let x=N(cuil,11)+A(nom,30)+TF(leg.conyuge)+Z(leg.hijos||0,2)+sitTxt+Z(leg.cod_condicion||'1',2)+Z(leg.cod_actividad||'49',3)+Z(leg.cod_zona||'1',2)
+          +'00,00'+Z(leg.cod_modalidad||'8',3)+A(codOS||'000000',6)+Z(leg.adherentes||0,2)
+          +I(bruto,12)+I(cap(b),12)+I(0,9)+I(0,9)+I(0,9)+I(0,9)+I(0,9)+A('',50)
+          +I(b,12)+I(b,12)+I(cap(rem4),12)+Z(leg.cod_siniestrado||'0',2)+'F'+I(0,9)+A(tipoEmp,1)+I(apAdOSsic,9)+'1'
+          +sitTxt+Z(dIni,2)+'01'+'00'+'01'+'00'
+          +I(sueldoAd,12)+I(sacImp,12)+I(0,12)+I(0,12)+I(0,12)+Z(dias||30,9)+I(cap(b),12)+(enCCT==='1'?'1':'0')+I(0,12)+'0'
+          +I(adic,12)+I(0,12)+I(rem4,12)+I(0,12)+'000'+I(norem,12)+I(0,12)+I(0,9)+I(bruto,12)+I(0,9)+'000'+'T'+I(detrae,12)+I(0,12)+I(0,12);
+        if(x.length!==499)avisos.push(`${nombre}: línea SICOSS de ${x.length} posiciones (deberían ser 499)`);
+        sic.push(x);
+      }
     }
     if(!l04.length){alert('No quedó ningún empleado para exportar.\n\n'+avisos.join('\n'));return;}
+    if(formato==='sicoss'){
+      const txt=sic.join('\r\n')+'\r\n';
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([txt],{type:'text/plain'}));
+      a.download=`${String(emp.cuit||'').replace(/\D/g,'').replace(/^(\d{2})(\d{8})(\d)$/,'$1-$2-$3')}_${iso}_0_.txt`;
+      document.body.appendChild(a);a.click();a.remove();
+      alert(`✅ Nómina SICOSS generada: ${sic.length} empleado(s).`+(avisos.length?`\n\n⚠️ Revisar:\n${avisos.join('\n')}`:'')
+        +'\n\nImportala en el sistema de Maestranza con "Importar desde archivo de texto SICOS 36R5 y 37".');
+      return;
+    }
     const l01='01'+N(String(emp.cuit||'').replace(/\D/g,''),11)+'SJ'+iso.replace('-','')+'M'+N(nroLiq.trim(),5)+'30'+N(l04.length,6);
     const lineas=[l01];
     // Orden: por empleado, 02 y sus 03
