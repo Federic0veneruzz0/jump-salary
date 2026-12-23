@@ -1898,7 +1898,7 @@ async function _generarLSD({iso,emp,tipoEmp,nroLiq,detr,minimo,tope,incluirBorr,
         sacImp=r2(sacImp);adic=r2(adic);
         const sueldoAd=r2(rem-sacImp-adic);
         const rem4=sinAportes?b:r2(b+difOS);
-        const apAdOSsic=rem4>b+0.5?r2(rem4*0.03):0;
+        const apAdOSsic=sinAportes?0:r2(concs['221']?.importe||0); // SOS informa acá el 221
         const sitTxt=Z(leg.situacion_revista_codigo||'1',2);
         let x=N(cuil,11)+A(nom,30)+TF(leg.conyuge)+Z(leg.hijos||0,2)+sitTxt+Z(leg.cod_condicion||'1',2)+Z(leg.cod_actividad||'49',3)+Z(leg.cod_zona||'1',2)
           +'00,00'+Z(leg.cod_modalidad||'8',3)+A(codOS||'000000',6)+Z(leg.adherentes||0,2)
